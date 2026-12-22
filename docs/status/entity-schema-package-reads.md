@@ -25,6 +25,17 @@ Started from the clio e2e tests that passed against clio 8.1.0.142 and failed ag
   "The arguments dictionary is missing a value for the required parameter 'args'". An empty object still reaches the
   tool.
 
+- **`import-schema`** refused a bundle that `export-schema` had just written: "The bundle does not name a schema". The
+  platform's exporter (`Terrasoft.Core.SchemaExport.SchemaExporter.FormatExportedSchema`) puts a line break before every
+  `\n` of the finished JSON, so the metadata string holds raw CR and LF, which Go's parser refuses and Newtonsoft keeps.
+  The payload is now read as Newtonsoft reads it (`internal/creatio/schematransfer_json.go`). Where Newtonsoft fails too
+  (a `\\n` of the metadata becomes a backslash before a line break), the names come from `descriptor.json`, as in clio;
+  the payload is always sent as it is. A `Name` that is an object, in either file, no longer ends the whole server.
+- **`export-schema`** wrote `metadata.json`, `properties.json` and `resources/` only for a payload without line breaks,
+  so for no real one, and said nothing about it. All files now have clio's content, `descriptor.json` its member order.
+- The ClioGate routes of both tools are read whatever the HTTP status, with clio's texts for an answer that is not JSON,
+  and wait up to 10 minutes instead of 45 seconds (clio sets no limit).
+
 `SchemaSyncTool_Should_Keep_Messages_On_The_Correct_Operation` did not fail because of `IsODataBuildRunning`. In the CI
 answer that check left only a warning and both creates succeeded; the batch stopped at the refused `seed-data`.
 
@@ -39,6 +50,7 @@ answer that check left only a warning and both creates succeeded; the batch stop
   | `reads`: a normal and a bare layer; the designer, `SysPackage`, `SysSchema` and runtime-schema routes answering a page, a fragment, XML with a byte-order mark, an empty body, text, `null`, a refusal, no schema, HTTP 500 | 104 | 20 | 97 |
   | `arguments`: the entity-schema tools and `clio-run` with wrong types, unknown keys, missing and non-object `args` | 105 | 14 | 96 |
   | `sync`: `sync-schemas` with `seed-data` alone, inline `seed-rows`, a mixed batch sent twice, and failures of the insert, the binding save, the schema and package reads and `IsODataBuildRunning`; the bodies of the writes are compared too | 24 | 3 | 19 |
+  | `transfer`: `export-schema` and `import-schema` with payloads formatted as the platform does, the files of the bundle byte for byte, bundles edited by hand, and failures of the three ClioGate routes | 220 | 112 | 219 |
 
   The operations of `SchemaSyncTool_Should_Keep_Messages_On_The_Correct_Operation` are one of the `sync` batches: four
   results, each with its own messages, the same as clio's.
@@ -68,6 +80,9 @@ answer that check left only a warning and both creates succeeded; the batch stop
 - `SchemaSyncToolE2ETests`: `SchemaSyncTool_Should_RoundTrip_Read_Shape_For_Add_Modify_Remove`,
   `SchemaSync_ExistingSchema_*`, `SchemaSync_IdenticalReplay_*`, `SchemaSync_ShouldPersistReplacement_WhenBaseExistsInAnotherPackage`
   (two cases), `SchemaSyncTool_Should_Keep_Messages_On_The_Correct_Operation`;
+- `SchemaTransferToolE2ETests`: `SchemaTransfer_Should_RoundTrip_Export_And_Import_Against_A_Live_Environment`. clio fails
+  it too on a site whose platform has neither import overload; there this server has to end with the same two messages,
+  "Plan: REPLACE schema ..." and "This Creatio version exposes neither ...";
 - the three new cases of `scripts/parity-cases/group-a.json`.
 
 ## Known differences
@@ -88,5 +103,8 @@ answer that check left only a warning and both creates succeeded; the batch stop
   failed", where clio has its own text for each. The same wording is left in `get-app-info` and
   `dataforge-get-table-columns`.
 - `seed-rows` values are previewed in alphabetical order in "Created row: ... (a=b, ...)"; clio keeps the caller's order.
+- `properties.json`, `metadata.json` and `resources/` of a bundle: clio rewrites a text that looks like a date
+  (`13:00:00.000Z` as `13:00:00Z`); this server keeps it. Import does not read these files.
+- A `LocalizableValues` culture with a path separator: this server writes no file for it and warns; clio follows the path.
 - Shared dispatcher, not changed here: clio has another text for unknown keys of a direct call, for a direct call with
   `{}` or `{"args": null}`, and for an unknown tool name; it ignores unknown keys next to `command`.

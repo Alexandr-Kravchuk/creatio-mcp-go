@@ -4,12 +4,14 @@
   go build -o /tmp/creatio-mcp-go ./cmd/creatio-mcp-go
   python3 scripts/fake-stands/entity-schema/compare.py --clio-dll <clio.dll> --go-bin /tmp/creatio-mcp-go [-v]
 
-Three suites, about a minute together:
+Four suites, about a minute together:
 
   reads      get-entity-schema-properties, get-entity-schema-column-properties and find-entity-schema: a normal and a
              bare package layer, and each service they call answering a page, an empty body, text, a refusal, HTTP 500;
   arguments  wrong types, unknown keys, missing and non-object args, flat, wrapped and through clio-run;
-  sync       sync-schemas batches with seed-data, and failures of the services they call.
+  sync       sync-schemas batches with seed-data, and failures of the services they call;
+  transfer   export-schema and import-schema: a payload with the raw line breaks the platform exporter writes, the
+             bundle's files byte for byte, bundles edited by hand, and failures of the ClioGate routes.
 
 Each side runs with its own HOME in a temporary directory, so the caller's clio settings are neither read nor changed.
 Compared: isError, the answer (null members dropped; generated ids, the fake's port and durations masked), which
@@ -39,6 +41,7 @@ KNOWN = {
               f"both:error {COLUMN}", f"SysSchema:mention {FIND}", f"SysSchema:array {FIND}"},
     "arguments": {f"flat {key}" for key in ("packageName", "schemaName", "bogus", "requiredOnly", "environmentName")}
                  | {"flat empty", "args null", "clio-run unknown key", "clio-run unknown tool"},
+    "transfer": {"round trip, date in a property / files"},
     "sync": {"seed two columns", "seed insert page", "seed binding page", "seed schema page", "seed package page"},
 }
 
@@ -90,18 +93,22 @@ class FakeCreatio(ThreadingHTTPServer):
     """One .NET Framework Creatio with one package. faults maps a request name to a BODIES key and a status."""
     daemon_threads = True
 
-    def __init__(self, faults=None, schemas=None, owner=PACKAGE):
+    def __init__(self, faults=None, schemas=None, owner=PACKAGE, answers=None):
         super().__init__(("127.0.0.1", 0), Handler)
+        self.answers = answers or {}
         self.faults, self.schemas, self.owner, self.requests = faults or {}, dict(schemas or {}), owner, []
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def answer(self, name, body, raw):
         schemas = self.schemas
+        if name in self.answers:
+            return self.answers[name]
         if name == "GetApplicationInfo":
             return {"applicationInfo": {"sysValues": {"userCulture": {"displayValue": "en-US"}}}}
         if name == "Select:SysPackage":
             return {"rows": [{"Name": item, "UId": uid(digit), "Maintainer": "Customer", "Version": "1", "InstallType": 0}
-                             for item, digit in ((PACKAGE, "1"), ("StubOwnerApp", "2"))]}
+                             for item, digit in ((PACKAGE, "1"), ("StubOwnerApp", "2"))]
+                    + [{"Name": "cliogate", "UId": uid("8"), "Maintainer": "Customer", "Version": "2.0.0.99", "InstallType": 0}]}
         if name == "Select:SysCulture":
             return {"rows": [{"Name": "en-US", "Active": True}]}
         if name == "Select:SysSchema":
@@ -222,10 +229,13 @@ class Server:
                 continue
             if message.get("id") == self.next:
                 return message.get("result", message.get("error"))
-        raise SystemExit(f"{self.process.args[0]} ended without an answer")
+        raise EOFError
 
     def call(self, tool, arguments):
-        result = self.request("tools/call", {"name": tool, "arguments": arguments})
+        try:
+            result = self.request("tools/call", {"name": tool, "arguments": arguments})
+        except (EOFError, BrokenPipeError):
+            return True, "THE SERVER ENDED"
         answer = result["content"][0]["text"] if result.get("content") else json.dumps(result)
         try:
             answer = json.loads(answer)
@@ -233,10 +243,14 @@ class Server:
             pass
         if isinstance(answer, dict):
             answer.pop("dataforge", None)
+            answer.pop("correlation-id", None)
         return result.get("isError", False), clean(answer)
 
     def close(self):
-        self.process.stdin.close()
+        try:
+            self.process.stdin.close()
+        except BrokenPipeError:
+            pass
         self.process.wait(timeout=30)
 
 
@@ -262,9 +276,11 @@ class Pair:
     def __init__(self, options, directory, **fake):
         self.sides = []
         for side, command in (("clio", ["dotnet", options.clio_dll, "mcp-server"]), ("go", [options.go_bin])):
-            home = os.path.join(directory, side)
+            home, work = os.path.join(directory, side), os.path.join(directory, side + "-work")
             os.makedirs(home)
+            os.makedirs(work)
             creatio = FakeCreatio(**fake)
+            creatio.work = os.path.realpath(work)
             registrar = Server([options.go_bin], home)
             failed, answer = registrar.call("clio-run", {"command": "reg-web-app", "args": {
                 "environment-name": ENV, "uri": f"http://127.0.0.1:{creatio.server_port}", "login": "example-user", "password": "replace-me"}})
@@ -274,10 +290,12 @@ class Pair:
             self.sides.append((Server(command, home), creatio))
 
     def call(self, tool, arguments, writes=False):
+        """Calls the tool on both sides; {work} in an argument is the side's own folder, and is masked in the answer."""
         outcomes = []
         for server, creatio in self.sides:
             creatio.requests.clear()
-            answer = server.call(tool, arguments)
+            answer = server.call(tool, json.loads(json.dumps(arguments).replace("{work}", creatio.work)))
+            answer = json.loads(json.dumps(answer).replace(creatio.work, "{work}"))
             if writes:
                 sent = [(name, clean(body)) for name, body in creatio.requests if name in WRITES]
             else:
@@ -421,6 +439,120 @@ def sync(options, directory):
     return one, len(batches)
 
 
+def transfer(options, directory):
+    name, identity = "UsrThing", {"UId": uid("2"), "ManagerName": "EntitySchemaManager", "Name": "UsrThing"}
+
+    def platform(metadata, newline="\r\n", **members):
+        """The payload as Terrasoft.Core's SchemaExporter.FormatExportedSchema writes it: a line break before every \\n."""
+        payload = {"Version": "8.3.3.1", **identity, "Caption": "Thing", "ExtendParent": False, "MetaData": metadata,
+                   "LocalizableValues": [{"Culture": culture, "ResourceType": "String", "Key": "Caption", "Value": value}
+                                         for culture, value in (("en-US", "Thing"), ("uk-UA", "Річ\nдруга"), ("en-us", "x"), ("", "y"))],
+                   "Properties": [{"Name": "UsrA", "Value": "<b> & 'x' 1.0"}], **members}
+        return json.dumps(payload, indent=2, ensure_ascii=False).replace("\n", newline).replace("\\n", newline + "\\n")
+
+    metadata = json.dumps({"MetaData": {"Schema": {"UId": uid("2"), "A2": 1.0, "A3": 1e20, "A4": [], "A5": {}, "A6": None}}}, indent=2)
+    layer = {"schemaId": uid("5"), "schemaUId": uid("2"), "schemaName": name, "caption": "Thing", "managerName": "EntitySchemaManager",
+             "packageName": PACKAGE, "packageUId": uid("1")}
+    unsupported = ("This Creatio version exposes neither a compatible static ImportSchemaToWorkspace overload nor "
+                   "ISchemaImporter.ImportSchema.")
+    old = {"success": False, "errorInfo": {"message": unsupported}}
+    imported = {"importResult": "Done"}
+    good, descriptor = json.dumps(identity), {"schemaName": name, "schemaUId": uid("2"), "managerName": "EntitySchemaManager",
+                                              "exportedOnUtc": "2026-12-22T13:00:00.1234567Z"}
+
+    exports = [
+        ("round trip", platform(metadata), layer), ("round trip, LF", platform(metadata, "\n"), layer),
+        ("round trip, escaped break in metadata", platform(json.dumps({"Body": "a\nb"})), layer),
+        ("round trip, metadata is not JSON", platform("a\nb"), layer), ("round trip, metadata is empty", platform(""), layer),
+        ("round trip, metadata is an object", platform({"a": 1}), layer),
+        ("round trip, no properties", platform(metadata, Properties=[], LocalizableValues=[]), layer),
+        ("round trip, payload is text", "not JSON", layer), ("round trip, payload is an array", "[1]", layer),
+        ("round trip, date in a property", platform(metadata, Properties=[{"Name": "A", "Value": "2026-12-22T13:00:00.000Z"}]), layer),
+        ("round trip, bare layer", platform(metadata), {"schemaName": name}),
+        ("round trip, quotes in the caption", platform(metadata), {**layer, "caption": "Річ <b> & 'x' \"y\" + 1"})]
+    # label, schema-data.json (None: no file), descriptor.json (None: no file)
+    bundles = [
+        ("no descriptor", good, None), ("raw breaks, no descriptor", platform(metadata), None),
+        ("unreadable, no descriptor", platform(json.dumps({"Body": "a\nb"})), None),
+        ("byte-order mark", "\ufeff" + good, "\ufeff" + json.dumps(descriptor)), ("empty", "", descriptor), ("blank", " \r\n", descriptor),
+        ("missing", None, descriptor), ("array", "[1]", None), ("array with descriptor", "[1]", descriptor), ("text after", good + " x", None),
+        ("comment after", good + " // x", None), ("truncated", good[:-1], None), ("truncated with descriptor", good[:-1], descriptor),
+        ("comments and quotes", "/* a */ {'Name': 'UsrThing', // b\n UId: '" + uid("2") + "', \"ManagerName\": \"EntitySchemaManager\",}", None),
+        ("bad escape", good[:-1] + ', "A": "\\x"}', None), ("raw tab", good[:-1] + ', "A": "\t"}', None),
+        ("number as name", json.dumps({**identity, "Name": 5}), None), ("flag as name", json.dumps({**identity, "Name": True}), None),
+        ("object as name", json.dumps({**identity, "Name": {}}), None), ("object as name, descriptor", json.dumps({**identity, "Name": {}}), descriptor),
+        ("null name, descriptor", json.dumps({**identity, "Name": None}), descriptor), ("empty name, descriptor", json.dumps({**identity, "Name": ""}), descriptor),
+        ("no uid", json.dumps({**identity, "UId": None}), None), ("no uid, descriptor", json.dumps({**identity, "UId": None}), descriptor),
+        ("no manager", json.dumps({**identity, "ManagerName": None}), None), ("empty manager", json.dumps({**identity, "ManagerName": ""}), descriptor),
+        ("uid in braces", json.dumps({**identity, "UId": "{" + uid("2") + "}"}), descriptor), ("padded name", json.dumps({**identity, "Name": " UsrThing "}), descriptor),
+        ("another uid", json.dumps({**identity, "UId": uid("3")}), None), ("another manager", json.dumps({**identity, "ManagerName": "X"}), None),
+        ("descriptor of another schema", good, {**descriptor, "schemaName": "UsrOther", "schemaUId": uid("3"), "managerName": "X"}),
+        ("descriptor in other case", good, {**descriptor, "schemaName": "USRTHING"}), ("descriptor damaged", good, "{"), ("descriptor null", good, "null"),
+        ("descriptor with a number", good, {**descriptor, "schemaName": 5}), ("descriptor with an object", good, {**descriptor, "schemaName": {}}),
+        ("descriptor with a bad date", good, {**descriptor, "schemaName": "UsrOther", "exportedOnUtc": "x"}),
+        ("descriptor with a short date", good, {**descriptor, "schemaName": "UsrOther", "exportedOnUtc": "2026-12-22"}),
+        ("descriptor with capital keys", good, {"SchemaName": "UsrOther"}),
+        ("duplicate name", '{"Name":"UsrOther",' + good[1:], None), ("64 levels", good[:-1] + ', "A": ' + "[" * 63 + "]" * 63 + "}", None),
+        ("65 levels", good[:-1] + ', "A": ' + "[" * 64 + "]" * 64 + "}", None),
+        ("escapes", good[:-1] + r', "A": "\ud83d\ude00 \ud83d \u0041\/\'"}', None), ("empty array item", good[:-1] + ', "A": [1,]}', None)]
+    faults = [(route, body) for route in ("ExportSchema", "FindSchemaLayers", "ImportSchema")
+              for body in ("error", "empty", "garbage", "array", "null", "refused", "blank", "noinfo", "error:500", "refused:500")]
+    cases = [("export", *item) for item in exports] + [("bundle", *item) for item in bundles] + [("fault", *item) for item in faults]
+    replace = {"path": "{work}/" + name, "package-name": PACKAGE, "environment-name": ENV}
+    export = {"schema-name": name, "package-name": PACKAGE, "destination": "{work}", "environment-name": ENV}
+
+    def run(tool, arguments):
+        return tool, {"command": tool, "args": arguments}
+
+    def bundle(creatio):
+        files = {}
+        for folder, _, names in os.walk(creatio.work):
+            for item in names:
+                with open(os.path.join(folder, item), "rb") as file:
+                    content = file.read().decode("utf-8", "replace").replace(str(creatio.server_port), "PORT")
+                files[os.path.relpath(os.path.join(folder, item), creatio.work)] = re.sub(r'(exportedOnUtc": ")[-0-9]{10}T[:0-9]{8}(\.\d{1,7})?Z', r"\1NOW", content)
+        return files
+
+    def one(index):
+        kind, label, *rest = cases[index]
+        answers = {"ExportSchema": {"schemaData": platform(metadata), "schema": layer}, "FindSchemaLayers": {"layers": [layer]}, "ImportSchema": imported}
+        fault = {}
+        if kind == "export":
+            answers["ExportSchema"] = {"schemaData": rest[0], "schema": rest[1]}
+            answers["ImportSchema"] = old
+            calls = [run("export-schema", export), run("import-schema", replace), run("import-schema", {**replace, "package-name": "Foreign", "dry-run": True}),
+                     run("import-schema", {**replace, "package-name": "Foreign", "allow-new-layer": True}), run("export-schema", export)]
+        elif kind == "bundle":
+            calls = [run("import-schema", replace), run("import-schema", {**replace, "path": "{work}/" + name + "/schema-data.json", "dry-run": True})]
+        else:
+            body, _, status = rest[0].partition(":")
+            fault, calls = {label: (body, int(status or 200))}, [run("export-schema", export), run("import-schema", replace)]
+            label = f"{label}:{rest[0]}"
+        pair = Pair(options, os.path.join(directory, str(index)), faults=fault, answers=answers)
+        try:
+            if kind == "bundle":
+                for _, creatio in pair.sides:
+                    os.makedirs(os.path.join(creatio.work, name))
+                    for file, content in zip(("schema-data.json", "descriptor.json"), rest):
+                        if content is not None:
+                            with open(os.path.join(creatio.work, name, file), "w", encoding="utf-8", newline="") as target:
+                                target.write(content if isinstance(content, str) else json.dumps(content))
+            results = []
+            for step, (tool, arguments) in enumerate(calls, 1):
+                command = "clio-run-destructive" if tool == "import-schema" else "clio-run"
+                outcomes = pair.call(command, arguments, writes=True)
+                sent = [[item for item in creatio.requests if item[0] in ("ExportSchema", "FindSchemaLayers", "ImportSchema")]
+                        for _, creatio in pair.sides]
+                results.append((f"{label} / {step} {tool}", [(answer, requests) for (answer, _), requests in zip(outcomes, sent)]))
+            if kind == "export":
+                results.append((f"{label} / files", [bundle(creatio) for _, creatio in pair.sides]))
+            return results
+        finally:
+            pair.close()
+
+    return one, len(cases)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--clio-dll", required=True)
@@ -430,7 +562,7 @@ def main():
     options = parser.parse_args()
     options.clio_dll, options.go_bin = os.path.abspath(options.clio_dll), os.path.abspath(options.go_bin)
     unexpected = 0
-    for name, suite in (("reads", reads), ("arguments", arguments), ("sync", sync)):
+    for name, suite in (("reads", reads), ("arguments", arguments), ("sync", sync), ("transfer", transfer)):
         if options.suite and name not in options.suite:
             continue
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory, concurrent.futures.ThreadPoolExecutor(4) as pool:

@@ -8,6 +8,7 @@
 - T8 `create-sql-schema`, `update-sql-schema`, `install-sql-schema`: native SQL script designer payloads, database engine detection/explicit override, installation phase (default 1), unique schema name resolution, save verification after an unanswerable create, and `InstallSqlScripts` by schema UId.
 - T8 `delete-schema`: workspace ownership/ambiguity checks or explicit remote mode, platform `GetWorkspaceItems` metadata carried to `Delete`, requires positive rowsAffected before reporting success.
 - T8 `export-schema`, `import-schema`: minimum ClioGate 2.0.0.46 guard, verbatim authoritative payload bundles, descriptor identity consistency, projection files, no overwrite, explicit destination confinement, create/replace/new-layer planning, dry-run, identity mismatch and new-layer refusal.
+  Payloads with raw line breaks and the files of a bundle: [entity-schema-package-reads.md](entity-schema-package-reads.md).
 - T7 `delete-app`: resolve application name/code or accept GUID, pass the scalar JSON application ID to AppInstallerService.UninstallApp.
 
 All nine registrations use clio annotations, environment resolution, structured envelopes, and executor gating. No stubs were registered.
