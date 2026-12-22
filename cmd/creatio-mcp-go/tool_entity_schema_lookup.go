@@ -25,6 +25,9 @@ func init() {
 			"uid":            map[string]string{"type": "string", "description": "Entity schema UId (Guid) for exact lookup (use instead of schema-name or search-pattern)"},
 		}},
 	}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
+		if err := missingArgsError(args); err != nil {
+			return nil, err
+		}
 		if refusal := unknownArgumentError(args, "environment-name", "schema-name", "search-pattern", "uid"); refusal != "" {
 			return nil, errors.New(refusal)
 		}
@@ -61,6 +64,9 @@ func init() {
 			"column-name":  map[string]string{"type": "string", "description": "Column name"},
 		}},
 	}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
+		if err := missingArgsError(args); err != nil {
+			return nil, err
+		}
 		if refusal := unknownArgumentError(args, "environment-name", "package-name", "schema-name", "column-name"); refusal != "" {
 			return nil, errors.New(refusal)
 		}
@@ -84,6 +90,36 @@ func init() {
 		}
 		return structuredToolResult(result), nil
 	})
+}
+
+// entitySchemaPropertiesAnswer is clio's GetEntitySchemaPropertiesTool: unknown keys are refused first, then the
+// environment is resolved, and only then the command checks schema-name.
+func entitySchemaPropertiesAnswer(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
+	const tool = "get-entity-schema-properties"
+	if err := missingArgsError(args); err != nil {
+		return nil, err
+	}
+	bound, err := clioBind(tool, args, []clioMember{{name: "environment-name"}, {name: "schema-name"},
+		{name: "package-name"}, {name: "required-only", kind: clioBool}})
+	if err != nil {
+		return nil, err
+	}
+	if refusal := unknownArgumentError(args, "environment-name", "schema-name", "package-name", "required-only"); refusal != "" {
+		return nil, errors.New(refusal)
+	}
+	client, err := envs.target(tool, args, scopeName)
+	if err != nil {
+		return nil, errors.New(redacted(err))
+	}
+	request := creatio.EntitySchemaPropertiesRequest{}
+	request.SchemaName, _ = bound.str("schema-name")
+	request.PackageName, _ = bound.str("package-name")
+	request.RequiredOnly, _ = bound.values["required-only"].(bool)
+	result, err := client.GetEntitySchemaProperties(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	return structuredToolResult(result), nil
 }
 
 // jsonTextToolResult answers with JSON text only. find-entity-schema's result is an array, which MCP

@@ -109,17 +109,13 @@ func (c *Client) readRichRuntimeSchema(ctx context.Context, request any, notRetu
 	if err != nil {
 		return nil, fmt.Errorf("encode runtime schema request: %w", err)
 	}
-	payload, err := c.postDataServiceJSON(ctx, "RuntimeEntitySchemaRequest", body, 45*time.Second, maxResponseBytes)
-	if err != nil {
-		return nil, err
-	}
 	var response struct {
 		Success   bool                    `json:"success"`
 		Schema    *richRuntimeSchema      `json:"schema"`
 		ErrorInfo *runtimeSchemaErrorInfo `json:"errorInfo"`
 	}
-	if err := json.Unmarshal(payload, &response); err != nil {
-		return nil, fmt.Errorf("RuntimeEntitySchemaRequest returned invalid JSON: %w", err)
+	if err := c.runtimeSchemaJSON(ctx, body, &response); err != nil {
+		return nil, err
 	}
 	if !response.Success || response.Schema == nil {
 		if response.ErrorInfo != nil && response.ErrorInfo.Message != "" {

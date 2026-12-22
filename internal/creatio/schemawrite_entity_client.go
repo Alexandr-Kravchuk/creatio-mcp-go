@@ -132,7 +132,7 @@ func (r *schemaWriteEntRun) send(route, method string, body []byte, timeout time
 	url := r.client.serviceURL(route)
 	text := string(response.payload)
 	trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "\uFEFF"))
-	if strings.HasPrefix(trimmed, "<") && looksLikeLoginHTML(response.payload, "") {
+	if schemaSignInPage(response.payload) {
 		return schemaWriteEntAnswered, errors.New(schemaWriteEntSessionExpired(method, url))
 	}
 	if markupIsUnknown && strings.HasPrefix(trimmed, "<") {
@@ -141,12 +141,15 @@ func (r *schemaWriteEntRun) send(route, method string, body []byte, timeout time
 	if trimmed == "" {
 		return schemaWriteEntAnswered, errors.New(schemaWriteEmptyBodyMessage(method, url))
 	}
+	if trimmed == "null" {
+		return schemaWriteEntAnswered, fmt.Errorf("%s returned an empty response.", method)
+	}
 	if err := json.Unmarshal(response.payload, target); err != nil {
 		if strings.HasPrefix(trimmed, "<") {
 			return schemaWriteEntAnswered, errors.New(schemaWriteEntMarkupMessage(method, url))
 		}
 		return schemaWriteEntAnswered, fmt.Errorf("%s returned an unparseable response. URL: %s Parser error: %s. Response preview: %s",
-			method, url, err.Error(), schemaWritePreview(text))
+			method, url, schemaWriteEntParserError(trimmed, err), schemaWritePreview(text))
 	}
 	base := target.base()
 	if !base.Success {
@@ -159,6 +162,15 @@ func (r *schemaWriteEntRun) send(route, method string, body []byte, timeout time
 		return schemaWriteEntAnswered, fmt.Errorf("%s failed.", method)
 	}
 	return schemaWriteEntAnswered, nil
+}
+
+// schemaWriteEntParserError is Newtonsoft's text for a body that does not start as JSON; a later fault keeps Go's.
+func schemaWriteEntParserError(body string, cause error) string {
+	first := []rune(body)[0]
+	if strings.ContainsRune(`{["-0123456789tfn`, first) {
+		return cause.Error()
+	}
+	return fmt.Sprintf("Unexpected character encountered while parsing value: %c. Path '', line 0, position 0.", first)
 }
 
 func schemaWriteEntSessionExpired(method, url string) string {
@@ -347,11 +359,17 @@ func (r *schemaWriteEntRun) publishSavedChanges(schemaName, savedContext string,
 // creator and the column manager do.
 func (r *schemaWriteEntRun) resolvePackage(packageName string) (pkgWriteInstalledPackage, error) {
 	if r.packages == nil {
-		packages, err := r.client.pkgWriteInstalledPackages(r.ctx)
+		rows, err := r.client.schemaSelectRows(r.ctx, buildSelectQuery("SysPackage", map[string]string{
+			"Name": "Name", "UId": "UId", "Maintainer": "Maintainer", "Version": "Version",
+		}, nil, 10000))
 		if err != nil {
 			return pkgWriteInstalledPackage{}, err
 		}
-		r.packages = packages
+		r.packages = make([]pkgWriteInstalledPackage, 0, len(rows))
+		for _, row := range rows {
+			r.packages = append(r.packages, pkgWriteInstalledPackage{Name: rowString(row, "Name"),
+				UID: pkgWriteNormalizeGUID(rowString(row, "UId")), Version: rowString(row, "Version")})
+		}
 	}
 	for _, item := range r.packages {
 		if strings.EqualFold(item.Name, packageName) {

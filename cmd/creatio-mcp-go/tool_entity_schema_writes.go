@@ -16,6 +16,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// missingArgsError is the binding failure clio answers when clio-run names a tool but sends no args at all (or
+// null): the tool's args record has nothing to bind from. An empty object is not that case, it reaches the
+// tool's own checks. The two are told apart by the nil map clioRunInput leaves.
+func missingArgsError(args map[string]any) error {
+	if args != nil {
+		return nil
+	}
+	return pkgWriteMissingFlat("args")
+}
+
 // schemaWriteEntResolve resolves the environment; failure is the resolver envelope's error and the text
 // clio's enrichment would have warned with.
 func schemaWriteEntResolve(envs *environments, tool string, args map[string]any) (*creatio.Client, error, string, error) {
@@ -60,6 +70,9 @@ func init() {
 		tool := tool
 		lookup := tool == "create-lookup"
 		registerTool(map[string]any{"name": tool}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
+			if err := missingArgsError(args); err != nil {
+				return nil, err
+			}
 			parsed, err := creatio.ParseSchemaWriteEntCreateArgs(tool, withoutEnvironmentArgs(args, scopeName))
 			if err != nil {
 				return nil, err
@@ -101,6 +114,9 @@ func init() {
 
 	// clio: [McpServerTool(ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
 	registerTool(map[string]any{"name": "update-entity-schema"}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
+		if err := missingArgsError(args); err != nil {
+			return nil, err
+		}
 		parsed, err := creatio.ParseUpdateEntitySchemaArgs(withoutEnvironmentArgs(args, scopeName))
 		if err != nil {
 			return nil, err
@@ -125,6 +141,9 @@ func init() {
 
 	// clio: [McpServerTool(ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
 	registerTool(map[string]any{"name": "modify-entity-schema-column"}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
+		if err := missingArgsError(args); err != nil {
+			return nil, err
+		}
 		parsed, err := creatio.ParseModifyEntitySchemaColumnArgs(withoutEnvironmentArgs(args, scopeName))
 		if err != nil {
 			return nil, err
@@ -144,6 +163,9 @@ func init() {
 
 	// clio: [McpServerTool(ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
 	registerTool(map[string]any{"name": "set-entity-schema-properties"}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
+		if err := missingArgsError(args); err != nil {
+			return nil, err
+		}
 		parsed, err := creatio.ParseSetEntitySchemaPropertiesArgs(withoutEnvironmentArgs(args, scopeName))
 		if err != nil {
 			return nil, err
@@ -161,6 +183,9 @@ func init() {
 	// clio: [McpServerTool(ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)],
 	// RequiresClientRequests = Progress: a stage line per operation plus clio's heartbeat, no deadline.
 	registerTool(map[string]any{"name": "sync-schemas"}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
+		if err := missingArgsError(args); err != nil {
+			return nil, err
+		}
 		parsed, err := creatio.ParseSchemaSyncArgs(withoutEnvironmentArgs(args, scopeName))
 		if err != nil {
 			return nil, err
