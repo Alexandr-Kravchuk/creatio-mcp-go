@@ -148,6 +148,7 @@ func TestIdentityServiceToolsMatchClio(t *testing.T) {
 		"refused": {"Uri": refused.URL, "Login": "Supervisor", "Password": "pw"},
 		"prod":    {"Uri": yes.URL, "Login": "Supervisor", "Password": "pw", "Safe": true},
 	})
+	// Indented JSON has the host's line breaks, "\r\n" on Windows; the texts below have "\n".
 	for _, test := range []struct {
 		args map[string]any
 		want string
@@ -162,7 +163,7 @@ func TestIdentityServiceToolsMatchClio(t *testing.T) {
 	} {
 		_, text := clioRun(t, session, "check-auth-code-flow", test.args)
 		envelope := commandEnvelope(t, text)
-		if envelope.ExitCode != test.exit || !strings.HasPrefix(messagesOf(envelope), test.want) {
+		if envelope.ExitCode != test.exit || !strings.HasPrefix(strings.ReplaceAll(messagesOf(envelope), "\r\n", "\n"), test.want) {
 			t.Fatalf("%v = %s", test.args, text)
 		}
 	}

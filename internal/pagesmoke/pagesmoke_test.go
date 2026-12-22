@@ -1,6 +1,7 @@
 package pagesmoke
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestFitKeepsTheReplyUnderTheBound(t *testing.T) {
 
 func TestSessionCacheKeyIsClios(t *testing.T) {
 	service := sessionService{env: envFor("http://127.0.0.1:9", "example-user", "replace-me"), clioHome: "/h"}
-	path := service.cachePath()
+	path := filepath.ToSlash(service.cachePath())
 	if !strings.HasPrefix(path, "/h/sessions/127.0.0.1-9_") || !strings.HasSuffix(path, ".storageState.json") {
 		t.Fatalf("path %s", path)
 	}

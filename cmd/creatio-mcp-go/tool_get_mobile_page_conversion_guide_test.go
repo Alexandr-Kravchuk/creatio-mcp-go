@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -67,6 +68,9 @@ func TestMobileGuideRefusalsMatchClio(t *testing.T) {
 				t.Fatal(err)
 			}
 			expected := string(want)
+			if runtime.GOOS == "windows" { // the answers were recorded on macOS, and .NET takes this sentence from the system
+				expected = strings.ReplaceAll(expected, "Connection refused", "No connection could be made because the target machine actively refused it.")
+			}
 			var params *mcp.CallToolParams
 			if route == "clio-run" {
 				inner := map[string]any{"command": mobileGuideTool}

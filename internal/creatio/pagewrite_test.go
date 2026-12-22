@@ -381,6 +381,6 @@ func init() {
 			resources = &pageWriteResources{keys: node.keys, values: args.stringMap("resources")}
 		}
 		merged, registered := pageWriteCleanAndMerge(existing, resources, args.list("bodyKeys"), newPageRuleSet(false, args.list("dsBoundKeys")...))
-		return []any{newtonsoftIndented(merged), registered}
+		return []any{pageCheckGoldenLines(newtonsoftIndented(merged)), registered}
 	}
 }

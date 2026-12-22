@@ -1,3 +1,5 @@
+# Embedded data and recorded answers are compared byte for byte: a Windows checkout must not turn LF into CRLF.
+* text=auto eol=lf
 internal/workspace/templates/templates.zip binary
 internal/workspace/templates/manifest.json -text
 internal/workspace/testdata/models/*.cs -text -whitespace
