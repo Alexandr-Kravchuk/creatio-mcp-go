@@ -36,16 +36,11 @@ func SchemaNamePrefixConfigurationFailure(cause string) SchemaNamePrefixResult {
 // shown only when it is a diagnosis (DescribeError), plus the ID that finds the logged line.
 func schemaNamePrefixFailure(failure SysSettingFailure) SchemaNamePrefixResult {
 	result := SchemaNamePrefixResult{Error: genericSchemaNamePrefixRead, ErrorCategory: failure.ErrorCategory,
-		Cause: failure.Cause, RecoveryAction: failure.RecoveryAction, CorrelationID: dataWriteCorrelationID()}
+		Cause: failure.Cause, RecoveryAction: failure.RecoveryAction, CorrelationID: failure.CorrelationID, LogLine: failure.LogLine}
 	switch failure.ErrorCategory {
 	case "Authentication", "Network", "ProviderFailure":
 		result.Error = failure.Error
 	}
-	cause := ""
-	if failure.Cause != failure.Error {
-		cause = " Cause: " + failure.Cause
-	}
-	result.LogLine = failure.Error + cause + " Action: " + failure.RecoveryAction + " (correlation-id: " + result.CorrelationID + ")"
 	return result
 }
 

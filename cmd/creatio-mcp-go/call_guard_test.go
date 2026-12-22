@@ -241,25 +241,58 @@ func TestApplicationReadsReportProgressWhileTheyRun(t *testing.T) {
 	}
 }
 
-func TestAFailedPrefixReadForwardsItsCorrelationID(t *testing.T) {
+func TestAFailedSettingCallForwardsItsCorrelationID(t *testing.T) {
 	logs := make(chan *mcp.LoggingMessageParams, 10)
 	session := standSession(t, slowStand(t, 0, `<!DOCTYPE html><html><body>Login</body></html>`),
 		&mcp.ClientOptions{LoggingMessageHandler: func(_ context.Context, request *mcp.LoggingMessageRequest) { logs <- request.Params }})
-	_, text := callText(t, session, "clio-run", map[string]any{"command": "get-schema-name-prefix", "args": map[string]any{"environment-name": "stub"}})
-	var answer map[string]any
-	if err := json.Unmarshal([]byte(text), &answer); err != nil {
-		t.Fatal(err)
-	}
-	id, _ := answer["correlation-id"].(string)
-	if answer["success"] != false || answer["error-category"] != "ProviderFailure" || len(id) != 12 {
-		t.Fatalf("answer = %v", answer)
-	}
-	select {
-	case line := <-logs:
-		if data, _ := line.Data.(string); line.Level != "error" || line.Logger != "clio.tool."+id || !strings.HasSuffix(data, "(correlation-id: "+id+")") {
-			t.Fatalf("forwarded line = %#v", line)
+	read := map[string]any{"code": "Maintainer"}
+	write := map[string]any{"code": "UsrProbe", "name": "Probe", "value-type-name": "Text", "value": "x"}
+	for _, call := range []struct {
+		tool, environment string
+		args              map[string]any
+		category          string
+	}{
+		{"get-schema-name-prefix", "stub", nil, "ProviderFailure"},
+		{"get-sys-setting", "stub", read, "ProviderFailure"},
+		{"list-sys-settings", "stub", nil, "ProviderFailure"},
+		{"create-sys-setting", "stub", write, "Authentication"},
+		{"update-sys-setting", "stub", write, "ProviderFailure"},
+		{"get-sys-setting", "missing", read, "Configuration"},
+		{"list-sys-settings", "missing", nil, "Configuration"},
+		{"create-sys-setting", "missing", write, "Configuration"},
+		{"update-sys-setting", "missing", write, "Configuration"},
+	} {
+		args := map[string]any{"environment-name": call.environment}
+		for key, value := range call.args {
+			args[key] = value
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the failure's log line was not forwarded")
+		executor := "clio-run"
+		if requiresConfirmation(call.tool) && annotationsOf(call.tool).Destructive {
+			executor = "clio-run-destructive"
+		}
+		_, text := callText(t, session, executor, map[string]any{"command": call.tool, "args": args})
+		var answer map[string]any
+		if err := json.Unmarshal([]byte(text), &answer); err != nil {
+			t.Fatalf("%s: %v in %q", call.tool, err, text)
+		}
+		id, _ := answer["correlation-id"].(string)
+		if answer["success"] != false || answer["error-category"] != call.category || len(id) != 12 {
+			t.Errorf("%s on %s = %v", call.tool, call.environment, answer)
+			continue
+		}
+		if value, present := answer["value"]; present && value == nil {
+			t.Errorf("%s on %s sent a null value", call.tool, call.environment)
+		}
+		select {
+		case line := <-logs:
+			if data, _ := line.Data.(string); line.Level != "error" || line.Logger != "clio.tool."+id || !strings.HasSuffix(data, "(correlation-id: "+id+")") {
+				t.Errorf("%s: forwarded line = %#v", call.tool, line)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: the failure's log line was not forwarded", call.tool)
+		}
+	}
+	if len(logs) != 0 {
+		t.Errorf("%d more lines than failures", len(logs))
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/redact"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -240,11 +241,11 @@ func addCallGuards(server *mcp.Server) {
 }
 
 // forwardFailure sends a classified failure's log line to the client the way clio's McpLogNotifier does: the
-// logger names the correlation-id the failure envelope tells the caller to quote.
+// logger names the correlation-id the failure envelope tells the caller to quote. Without a line nothing is sent.
 func forwardFailure(ctx context.Context, correlationID, line string) {
 	session := callInfoFrom(ctx).session
-	if session == nil || correlationID == "" {
+	if session == nil || correlationID == "" || line == "" {
 		return
 	}
-	_ = session.Log(ctx, &mcp.LoggingMessageParams{Level: "error", Logger: "clio.tool." + correlationID, Data: line})
+	_ = session.Log(ctx, &mcp.LoggingMessageParams{Level: "error", Logger: "clio.tool." + correlationID, Data: redact.Text(line)})
 }

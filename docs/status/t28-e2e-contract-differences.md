@@ -10,6 +10,8 @@ the CI failure texts were used only to find the place.
 |---|---|---|
 | A call without the `args` record ran the tool | the SDK handed an empty object to the tool | refused before the tool runs, with clio's binder text (`call_guard.go`). Tools whose `args` clio does not require are listed in `toolsWithoutArgsRecord`. With `CREATIO_*` variables set the call stays accepted, because the target is known without arguments |
 | `get-schema-name-prefix` with a rejected credential had no `correlation-id` | the failure was returned without one | the answer and the forwarded `notifications/message` line carry the same id (`forwardFailure`) |
+| `get-`, `list-`, `create-` and `update-sys-setting` failures had no `correlation-id` | the shared classifier did not make one | every classified failure gets an id and a log line in one place (`newSysSettingFailure`), and the tools forward that line. A setting created without its value is a success with an id; as in clio, no line is forwarded for it |
+| `create-sys-setting`, `update-sys-setting` sent `"value":null` when there is no value | the field was always written | absent, as in clio |
 | `odata-read`, `odata-read-to-file`: `unknown-members` missing for an unknown column | the `$metadata` request sent `Accept: application/json`; the OData library Creatio uses then answers JSON, and the CSDL reader needs the XML (measured on the library, not on a stand) | no `Accept` header, as in clio (`dataWriteGet`). The same request feeds the field check before `odata-update` and the value types of `odata-create`, which until now fell back to the slower probe, or to no types (then a text column holding a date-like value was refused) |
 | `list-pages` refused `app-code` with plain text | the refusal was a tool error | clio's JSON envelope with the alias hint |
 | `get-package-file` returned `content: ""` for a refused path | the field was always written | absent on failure; `files` is `[]`, and the path texts are clio's |
@@ -41,8 +43,13 @@ Confirmed by the tool list only.
   the platform uses (Microsoft.AspNetCore.OData 7.7.7).
 - `scripts/fake-stands/t28/fake_creatio.py` makes the calls of the stand tests for the OData, `list-pages`,
   `get-package-file` and progress rows on the published clio 8.1.0.142 and on this server: 11 of 11 answers equal; on
-  `main` before this change 0 of 11. Two details are left out of the comparison: the random `correlation-id`, and the
-  advisory clio repeats for a tool it ran in a worker process. One case is a user-visible fix: `odata-update` of a text column with a date-like value was refused.
+  `main` before this change 0 of 11. Another 15 calls go to the five system-setting tools: a rejected session and an
+  unregistered environment for each, a missing code, a refused create and update, a create whose value is not applied,
+  and one update that succeeds. The answers and the forwarded log lines are equal in all of them. Two details are left
+  out of the comparison: the random `correlation-id`, and the advisory clio repeats for a tool it ran in a worker
+  process. One case is a user-visible fix: `odata-update` of a text column with a date-like value was refused.
+- `SysSettingsAuthenticationFailureE2ETests` and `SysSettingsNonJsonWriteResponseE2ETests` need no stand, they start
+  their own stub: 7 of 7 pass, 2 of 7 before the ids were added.
 - 17 tools of `tools/list` with seven odd argument shapes each, clio against this server: 118 of 119 answers equal. The
   other one lists the unknown keys of `get-tool-contract` sorted, where clio keeps the caller's order.
 - A stand that accepts the connection and never answers, both limits set to 5 s: `list-app-sections`, `list-pages`,
@@ -88,8 +95,8 @@ No stand was used. These tests of clio's suite are the ones to run against one:
 
 ## Open
 
-- `get-sys-setting`, `list-sys-settings`, `create-sys-setting`, `update-sys-setting` still answer a rejected credential
-  without `correlation-id` (`SysSettingsAuthenticationFailureE2ETests`).
+- Recovery texts of the system-setting tools leave out clio's advice to rerun with `--debug`: this server has no such
+  switch.
 - `clio-run` in clio ignores unknown members next to `command` and `args`; here they are refused.
 - A failed direct call of a hidden tool starts with `MCP tool`; clio writes `Error: tool`.
 - `scripts/test_install_sh.py`: `test_unknown_version_fails_and_installs_nothing` fails on the development Mac, on unchanged `main` as well.

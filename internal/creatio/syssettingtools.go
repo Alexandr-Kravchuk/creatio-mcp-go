@@ -39,13 +39,27 @@ const (
 	sysSettingToolUnknownRecovery        = "Retry the operation; if it fails again, inspect the Creatio Error.log."
 )
 
-// SysSettingFailure is clio's classified failure envelope. clio also returns a correlation-id that names the
-// log line it forwards to the client; here only get-schema-name-prefix does (SchemaNamePrefixResult).
+// SysSettingFailure is clio's classified failure envelope. The correlation-id finds the line clio logs for the
+// failure, which LogLine holds for the tool to forward to the client. Build one with newSysSettingFailure.
 type SysSettingFailure struct {
 	Error          string `json:"error,omitempty"`
 	ErrorCategory  string `json:"error-category,omitempty"`
 	Cause          string `json:"cause,omitempty"`
 	RecoveryAction string `json:"recovery-action,omitempty"`
+	CorrelationID  string `json:"correlation-id,omitempty"`
+	LogLine        string `json:"-"`
+}
+
+// newSysSettingFailure stamps a failure with a new correlation-id and words its log line as clio's
+// DescribeFailureForLog does: a cause equal to the error is said once.
+func newSysSettingFailure(message, category, cause, recovery string) SysSettingFailure {
+	failure := SysSettingFailure{Error: message, ErrorCategory: category, Cause: cause, RecoveryAction: recovery, CorrelationID: dataWriteCorrelationID()}
+	failure.LogLine = message
+	if cause != message {
+		failure.LogLine += " Cause: " + cause
+	}
+	failure.LogLine += " Action: " + recovery + " (correlation-id: " + failure.CorrelationID + ")"
+	return failure
 }
 
 // SysSettingGetResult is the get-sys-setting envelope: the requested code and its All-Users default value.
@@ -269,7 +283,7 @@ func sysSettingToolDateTime(row map[string]json.RawMessage, key string) time.Tim
 
 // SysSettingValidationFailure is clio's Validation envelope: the rejected argument is both error and cause.
 func SysSettingValidationFailure(message string) SysSettingFailure {
-	return SysSettingFailure{message, "Validation", message, sysSettingToolValidationRecovery}
+	return newSysSettingFailure(message, "Validation", message, sysSettingToolValidationRecovery)
 }
 
 // sysSettingToolClassify maps a request failure onto clio's categories by the error's type, so the
@@ -282,18 +296,18 @@ func sysSettingToolClassify(err error, label string) SysSettingFailure {
 		// A read through clio's ATF data provider that got no answer: DataProviderFailureException, whose
 		// message names the schema and fences what the provider kept (the arm before Network in clio).
 		detail := sysSettingToolClamp(redact.Text(providerErr.Error()), sysSettingToolMaxCause)
-		return SysSettingFailure{detail, "ProviderFailure", detail, sysSettingToolProviderRecovery}
+		return newSysSettingFailure(detail, "ProviderFailure", detail, sysSettingToolProviderRecovery)
 	case isAuthenticationError(err):
-		return SysSettingFailure{"Authentication error " + label + ".", "Authentication", sysSettingToolAuthenticationCause, sysSettingToolAuthenticationRecovery}
+		return newSysSettingFailure("Authentication error "+label+".", "Authentication", sysSettingToolAuthenticationCause, sysSettingToolAuthenticationRecovery)
 	case isTransportError(err), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		return SysSettingFailure{"Network error " + label + ".", "Network", sysSettingToolNetworkCause, sysSettingToolNetworkRecovery}
+		return newSysSettingFailure("Network error "+label+".", "Network", sysSettingToolNetworkCause, sysSettingToolNetworkRecovery)
 	case errors.As(err, &syntaxErr), strings.Contains(err.Error(), "returned HTML instead of JSON"):
-		return SysSettingFailure{"Creatio returned a non-JSON response " + label + ".", "Network", sysSettingToolNonJSONCause, sysSettingToolNonJSONRecovery}
+		return newSysSettingFailure("Creatio returned a non-JSON response "+label+".", "Network", sysSettingToolNonJSONCause, sysSettingToolNonJSONRecovery)
 	case strings.HasPrefix(err.Error(), "SelectQuery failed: "):
 		detail := sysSettingToolClamp(strings.TrimPrefix(err.Error(), "SelectQuery failed: "), sysSettingToolMaxCause)
-		return SysSettingFailure{detail, "ProviderFailure", detail, sysSettingToolProviderRecovery}
+		return newSysSettingFailure(detail, "ProviderFailure", detail, sysSettingToolProviderRecovery)
 	}
-	return SysSettingFailure{"Failed " + label + ".", "Unknown", sysSettingToolUnknownCause, sysSettingToolUnknownRecovery}
+	return newSysSettingFailure("Failed "+label+".", "Unknown", sysSettingToolUnknownCause, sysSettingToolUnknownRecovery)
 }
 
 // sysSettingToolConfigurationRecovery is clio's advice for an environment that cannot be resolved.
@@ -303,7 +317,7 @@ const sysSettingToolConfigurationRecovery = "Register the environment with reg-w
 // errorText is the tool's own label ("Failed reading sys-setting."), cause the resolution message, cut at
 // 300 characters as clio cuts every cause.
 func SysSettingConfigurationFailure(errorText, cause string) SysSettingFailure {
-	return SysSettingFailure{errorText, "Configuration", sysSettingToolClamp(cause, sysSettingToolMaxCause), sysSettingToolConfigurationRecovery}
+	return newSysSettingFailure(errorText, "Configuration", sysSettingToolClamp(cause, sysSettingToolMaxCause), sysSettingToolConfigurationRecovery)
 }
 
 // SysSettingFailureLabel is the error text clio gives a sys-setting tool failure: "Failed reading sys-setting."

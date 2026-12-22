@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/creatio"
-	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/redact"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -26,7 +25,7 @@ func init() {
 		} else {
 			result = client.GetSchemaNamePrefix(ctx)
 		}
-		forwardFailure(ctx, result.CorrelationID, redact.Text(result.LogLine))
+		forwardFailure(ctx, result.CorrelationID, result.LogLine)
 		return structuredToolResult(result), nil
 	})
 }

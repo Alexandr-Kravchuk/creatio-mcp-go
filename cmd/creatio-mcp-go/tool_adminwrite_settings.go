@@ -77,11 +77,15 @@ func invokeAdminWriteCreateSetting(ctx context.Context, envs *environments, args
 	if err != nil {
 		return nil, err
 	}
+	var result creatio.AdminWriteCreateSettingResult
 	if failure != nil {
-		return structuredToolResult(creatio.AdminWriteCreateFailure(adminWriteDeref(input.Code), adminWriteDeref(input.ValueTypeName),
-			creatio.SysSettingConfigurationFailure("Failed creating sys-setting.", redacted(failure)))), nil
+		result = creatio.AdminWriteCreateFailure(adminWriteDeref(input.Code), adminWriteDeref(input.ValueTypeName),
+			creatio.SysSettingConfigurationFailure("Failed creating sys-setting.", redacted(failure)))
+	} else {
+		result = client.CreateSysSetting(ctx, input)
 	}
-	return structuredToolResult(client.CreateSysSetting(ctx, input)), nil
+	forwardFailure(ctx, result.CorrelationID, result.LogLine)
+	return structuredToolResult(result), nil
 }
 
 func invokeAdminWriteUpdateSetting(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
@@ -96,11 +100,15 @@ func invokeAdminWriteUpdateSetting(ctx context.Context, envs *environments, args
 	if err != nil {
 		return nil, err
 	}
+	var result creatio.AdminWriteUpdateSettingResult
 	if failure != nil {
-		return structuredToolResult(creatio.AdminWriteUpdateFailure(adminWriteDeref(input.Code),
-			creatio.SysSettingConfigurationFailure("Failed updating sys-setting.", redacted(failure)))), nil
+		result = creatio.AdminWriteUpdateFailure(adminWriteDeref(input.Code),
+			creatio.SysSettingConfigurationFailure("Failed updating sys-setting.", redacted(failure)))
+	} else {
+		result = client.UpdateSysSetting(ctx, input)
 	}
-	return structuredToolResult(client.UpdateSysSetting(ctx, input)), nil
+	forwardFailure(ctx, result.CorrelationID, result.LogLine)
+	return structuredToolResult(result), nil
 }
 
 func adminWriteDeref(value *string) string {

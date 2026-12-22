@@ -1,6 +1,7 @@
 """A canned Creatio for comparing clio 8.1.0.142 and creatio-mcp-go on the calls of the clio e2e tests that need a
 stand and were fixed in T28: odata-read and odata-read-to-file with an unknown column, the odata-update field check,
-list-pages with the legacy alias, get-package-file with an unsafe path, and the progress of list-app-sections.
+list-pages with the legacy alias, get-package-file with an unsafe path, the progress of list-app-sections, and the
+failures of the system-setting tools with the log lines forwarded for them.
 
 $metadata is answered as Creatio's OData library (Microsoft.AspNetCore.OData 7.7.7) answers it: XML, or JSON to a
 caller that accepts application/json. Nothing is written to a real system.
@@ -8,7 +9,7 @@ caller that accepts application/json. Nothing is written to a real system.
   python3 scripts/fake-stands/t28/fake_creatio.py <clio.dll> <creatio-mcp-go> [<another creatio-mcp-go>...]
 
 Prints, per call, whether each Go binary answers as clio does, and the paths that differ. T28_VERBOSE=1 also prints
-clio's answers.
+clio's answers and how long each server took; T28_ONLY=<regular expression> runs only the calls whose label matches.
 """
 import json
 import os
@@ -41,8 +42,35 @@ CSDL = f"""<?xml version="1.0" encoding="utf-8"?>
 </Schema></edmx:DataServices></edmx:Edmx>"""
 
 
+LOGIN_PAGE = """<!DOCTYPE html><html><head><title>Creatio</title></head><body><form action="/Login/NuiLogin.aspx"></form></body></html>"""
+SETTING = "00000000-0000-0000-0000-0000000000b1"
+
+
+def setting_column(name):
+    known = {"Id": SETTING, "Code": "UsrT28", "Name": "T28", "ValueTypeName": "Integer", "IntegerValue": 1, "FloatValue": 0.0, "Position": 0,
+             "DateTimeValue": "2024-01-01T00:00:00.000", "TextValue": "", "Description": ""}
+    if name in known:
+        return known[name]
+    if re.match(r"Is[A-Z]", name) or name == "BooleanValue":
+        return False
+    if name.startswith("SysAdminUnit"):
+        return "a29a3ba5-4b0d-de11-9a51-005056c00008"
+    return SETTING if name.startswith("SysSettings") else "00000000-0000-0000-0000-000000000000"
+
+
+def value_type(name, value):
+    if isinstance(value, bool):
+        return 12
+    if isinstance(value, (int, float)):
+        return 5 if name == "FloatValue" else 4
+    if name == "DateTimeValue":
+        return 7
+    return 0 if re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", value) else 1
+
+
 class Handler(BaseHTTPRequestHandler):
-    writes, unknown = [], []
+    # mode is how the system-setting calls are answered: None, "login page" (a rejected session) or "refuse" (a write).
+    writes, unknown, mode = [], [], None
 
     def log_message(self, *args):
         pass
@@ -76,6 +104,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, {"error": {"code": "", "message": "The query specified in the URI is not valid. Could "
                                                   f"not find a property named 'CategoryId' on type '{TYPES}.Activity'."}})
             return self.reply(200, {"@odata.context": "http://h/odata/$metadata#Activity", "value": [{"Id": RECORD}]})
+        if Handler.mode == "login page":
+            return self.reply(200, LOGIN_PAGE, "text/html; charset=utf-8")
+        if path.endswith("/InsertSysSettingRequest"):
+            if Handler.mode == "refuse":
+                return self.reply(200, {"success": False, "id": "00000000-0000-0000-0000-000000000000", "rowsAffected": 0,
+                                        "responseStatus": {"ErrorCode": "x", "Message": "Code UsrT28 already exists"}})
+            return self.reply(200, {"success": True, "id": SETTING, "rowsAffected": 1})
+        if path.endswith("/PostSysSettingsValues"):
+            return self.reply(200, {"success": True, "saveResult": {"UsrT28": Handler.mode != "refuse"}, "rowsAffected": 0})
+        if path.endswith("/SelectQuery") and json.loads(body).get("rootSchemaName") in ("SysSettings", "SysSettingsValue"):
+            columns = json.loads(body)["columns"]["items"]
+            row = {name: setting_column(name) for name in columns}
+            # clio's data provider reads every column's type from rowConfig (Terrasoft.Core data value types).
+            types = {name: {"dataValueType": value_type(name, value)} for name, value in row.items()}
+            return self.reply(200, {"success": True, "rowConfig": types, "rows": [row]})
         if path.endswith("/SelectQuery") and json.loads(body).get("rootSchemaName") == "SysPackage":
             return self.reply(200, {"success": True, "rowConfig": {}, "rows": [GATE]})
         if path.endswith("/GetPackages"):
@@ -95,7 +138,7 @@ class Server:
         environment.update(CLIO_HOME=str(home), CLIO_MCP_HEARTBEAT_INTERVAL_SECONDS="0.05")
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                         text=True, bufsize=1, encoding="utf-8", env=environment, cwd=work)
-        self.answers, self.progress, self.next_id = queue.Queue(), [], 0
+        self.answers, self.progress, self.lines, self.next_id = queue.Queue(), [], [], 0
         threading.Thread(target=self.read, daemon=True).start()
         self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                     "clientInfo": {"name": "t28", "version": "1"}})
@@ -111,6 +154,8 @@ class Server:
                 self.answers.put(message)
             elif message.get("method") == "notifications/progress":
                 self.progress.append(message["params"])
+            elif message.get("method") == "notifications/message":
+                self.lines.append(message["params"])
 
     def send(self, message):
         self.process.stdin.write(json.dumps(message) + "\n")
@@ -129,17 +174,20 @@ class Server:
         params = {"name": tool, "arguments": {"args": arguments}}
         if tool in ("odata-update", "odata-read-to-file"):
             params = {"name": "clio-run", "arguments": {"command": tool, "args": arguments}}
+        if tool in ("create-sys-setting", "update-sys-setting"):
+            params = {"name": "clio-run-destructive", "arguments": {"command": tool, "args": arguments}}
         if progress:
             params["_meta"] = {"progressToken": "t28"}
         self.progress.clear()
+        self.lines.clear()
         result = self.request("tools/call", params).get("result", {})
         time.sleep(0.2)
-        answer = {"isError": bool(result.get("isError")), "text": []}
+        answer, identifier = {"isError": bool(result.get("isError")), "text": []}, None
         for block in result.get("content", []):
             try:
                 part = json.loads(block["text"])
                 if "correlation-id" in part:
-                    part["correlation-id"] = "<id>"
+                    identifier, part["correlation-id"] = part["correlation-id"], "<id>"
             except (KeyError, ValueError):
                 part = block.get("text")
             # clio 8.1.0.142 repeats its advisory for a tool that runs in a worker process.
@@ -147,6 +195,8 @@ class Server:
                 answer["text"].append(part)
         if progress:
             answer["progress"] = bool(self.progress)
+        if "sys-setting" in tool or tool == "get-schema-name-prefix":
+            answer["lines"] = json.loads(json.dumps(self.lines).replace(identifier or "<id>", "<id>"))
         return answer
 
 
@@ -181,6 +231,17 @@ def calls():
     for path in ("../web.config", "C:/Windows/web.config"):
         yield f"get-package-file, {path}", "get-package-file", {**target, "package-name": "IntegrationV2", "file-path": path}, False
     yield "list-app-sections, progress", "list-app-sections", {**target, "application-code": "UsrMissing"}, True
+    code, write = {**target, "code": "UsrT28"}, {**target, "code": "UsrT28", "name": "T28", "value-type-name": "Integer", "value": "2"}
+    settings = (("get-schema-name-prefix", target), ("get-sys-setting", code), ("list-sys-settings", target),
+                ("create-sys-setting", write), ("update-sys-setting", {**code, "value": "2"}))
+    for tool, arguments in settings:
+        yield f"{tool}, a rejected session", tool, arguments, False, "login page"
+        yield f"{tool}, an unregistered environment", tool, {**arguments, "environment-name": "t28missing"}, False
+    yield "get-sys-setting, no code", "get-sys-setting", {**target, "code": " "}, False
+    yield "create-sys-setting, refused", "create-sys-setting", write, False, "refuse"
+    yield "create-sys-setting, the value not applied", "create-sys-setting", {**write, "value": "two"}, False
+    yield "update-sys-setting, applied", "update-sys-setting", {**code, "value": "2"}, False
+    yield "update-sys-setting, refused", "update-sys-setting", {**code, "value": "2"}, False, "refuse"
 
 
 def main():
@@ -200,16 +261,19 @@ def main():
                                                "Password": "replace-me", "IsNetCore": True, "Safe": False}}}), encoding="utf-8")
             servers.append(Server(command, home, work))
         failed = 0
-        for label, tool, arguments, progress in calls():
-            answers = []
+        for label, tool, arguments, progress, *mode in calls():
+            if not re.search(os.environ.get("T28_ONLY", ""), label):
+                continue
+            answers, seconds, Handler.mode = [], [], mode[0] if mode else None
             for server in servers:
-                before = len(Handler.writes)
+                before, started = len(Handler.writes), time.monotonic()
                 answers.append({**server.call(tool, arguments, progress), "writes": len(Handler.writes) - before})
+                seconds.append(round(time.monotonic() - started, 1))
             if any(pathlib.Path(directory).glob("work*/*")):
                 print(f"FILE  {label}: a rejected read wrote a file")
                 failed += 1
             if os.environ.get("T28_VERBOSE"):
-                print(json.dumps(answers[0]))
+                print(json.dumps(answers[0]), seconds)
             for binary, answer in zip(binaries, answers[1:]):
                 found = list(differences(answers[0], answer))
                 failed += bool(found)
@@ -224,4 +288,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(line_buffering=True)
     sys.exit(main())

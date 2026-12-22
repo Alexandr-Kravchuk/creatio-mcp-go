@@ -36,11 +36,15 @@ func invokeGetSysSetting(ctx context.Context, envs *environments, args map[strin
 	if err != nil {
 		return nil, err
 	}
+	var result creatio.SysSettingGetResult
 	if failure != nil {
-		return structuredToolResult(creatio.SysSettingGetResult{Code: code,
-			SysSettingFailure: creatio.SysSettingConfigurationFailure(creatio.SysSettingFailureLabel(false), redacted(failure))}), nil
+		result = creatio.SysSettingGetResult{Code: code,
+			SysSettingFailure: creatio.SysSettingConfigurationFailure(creatio.SysSettingFailureLabel(false), redacted(failure))}
+	} else {
+		result = client.GetSysSetting(ctx, code)
 	}
-	return structuredToolResult(client.GetSysSetting(ctx, code)), nil
+	forwardFailure(ctx, result.CorrelationID, result.LogLine)
+	return structuredToolResult(result), nil
 }
 
 func invokeListSysSettings(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
@@ -48,9 +52,13 @@ func invokeListSysSettings(ctx context.Context, envs *environments, args map[str
 	if err != nil {
 		return nil, err
 	}
+	var result creatio.SysSettingsListResult
 	if failure != nil {
-		return structuredToolResult(creatio.SysSettingsListResult{Settings: []creatio.SysSettingItem{},
-			SysSettingFailure: creatio.SysSettingConfigurationFailure(creatio.SysSettingFailureLabel(true), redacted(failure))}), nil
+		result = creatio.SysSettingsListResult{Settings: []creatio.SysSettingItem{},
+			SysSettingFailure: creatio.SysSettingConfigurationFailure(creatio.SysSettingFailureLabel(true), redacted(failure))}
+	} else {
+		result = client.ListSysSettings(ctx)
 	}
-	return structuredToolResult(client.ListSysSettings(ctx)), nil
+	forwardFailure(ctx, result.CorrelationID, result.LogLine)
+	return structuredToolResult(result), nil
 }
