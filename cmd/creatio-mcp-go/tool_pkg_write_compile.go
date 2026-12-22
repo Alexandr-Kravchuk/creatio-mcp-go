@@ -105,9 +105,9 @@ func pkgWriteCompileAliasError(extras []string) string {
 	var renamed, unknown []string
 	for _, key := range extras {
 		if canonical, ok := pkgWriteCompileAliases[strings.ToLower(key)]; ok {
-			renamed = append(renamed, fmt.Sprintf("'%s' -> '%s'", themeWriteCallerKey(key), canonical))
+			renamed = append(renamed, fmt.Sprintf("'%s' -> '%s'", describeCallerKey(key), canonical))
 		} else {
-			unknown = append(unknown, fmt.Sprintf("'%s'", themeWriteCallerKey(key)))
+			unknown = append(unknown, fmt.Sprintf("'%s'", describeCallerKey(key)))
 		}
 	}
 	var parts []string

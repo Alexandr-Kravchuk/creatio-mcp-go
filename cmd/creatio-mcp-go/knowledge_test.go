@@ -30,7 +30,7 @@ func TestKnowledgeInstructionsAndCapabilities(t *testing.T) {
 func TestGetGuidanceWithoutKnowledgeIsUnavailable(t *testing.T) {
 	session := knowledgeTestSession(t)
 	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get-guidance",
-		Arguments: map[string]any{"guide": "core-rules", "environment-name": "ignored"}})
+		Arguments: map[string]any{"args": map[string]any{"guide": "core-rules", "environment-name": "ignored"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

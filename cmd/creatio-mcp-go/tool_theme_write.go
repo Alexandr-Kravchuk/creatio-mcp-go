@@ -168,9 +168,9 @@ func (s themeWriteArgSpec) aliasError(bound themeWriteArgs) string {
 			}
 		}
 		if ok {
-			renamed = append(renamed, fmt.Sprintf("'%s' -> '%s'", themeWriteCallerKey(key), canonical))
+			renamed = append(renamed, fmt.Sprintf("'%s' -> '%s'", describeCallerKey(key), canonical))
 		} else {
-			unknown = append(unknown, fmt.Sprintf("'%s'", themeWriteCallerKey(key)))
+			unknown = append(unknown, fmt.Sprintf("'%s'", describeCallerKey(key)))
 		}
 	}
 	var parts []string
@@ -181,12 +181,6 @@ func (s themeWriteArgSpec) aliasError(bound themeWriteArgs) string {
 		parts = append(parts, "Unknown args: "+joinCallerKeys(unknown)+". "+s.hint)
 	}
 	return strings.Join(parts, " ")
-}
-
-// themeWriteCallerKey is McpToolArgumentSupport.DescribeCallerKey: sanitized for display, at most 120
-// units, quotes stripped.
-func themeWriteCallerKey(key string) string {
-	return describeCallerKey(creatio.ThemeWriteSanitize(key, 120))
 }
 
 const themeWriteEnvironmentRequired = "environment-name is required and cannot be empty."

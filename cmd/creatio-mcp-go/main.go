@@ -190,6 +190,7 @@ func newMCPServerWithHiddenTools(envs *environments, hostTools hiddenToolService
 				progressReporter(ctx, call.Session, call.Params.GetProgressToken()), false, "MCP tool '"+call.Params.Name+"' failed: "), nil
 		}
 	})
+	addCallGuards(server)
 	return server
 }
 

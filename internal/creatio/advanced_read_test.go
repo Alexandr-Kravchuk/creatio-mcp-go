@@ -449,12 +449,25 @@ func TestClioGatePackageFileReadsAuthenticateAndNormalizePaths(t *testing.T) {
 		t.Fatalf("package files = %#v", files)
 	}
 	content := client.GetPackageFile(context.Background(), "CrtBase", `src\Main.cs`)
-	if !content.Success || content.FilePath != "src/Main.cs" || content.Content != "𐐀" || content.ContentLength != 2 || content.ProjectContent != "<Project />" || content.ProjectContentLength != 11 || fileRequestCount != 2 {
+	if !content.Success || content.FilePath != "src/Main.cs" || content.Content == nil || *content.Content != "𐐀" || content.ContentLength != 2 || content.ProjectContent == nil || *content.ProjectContent != "<Project />" || content.ProjectContentLength != 11 || fileRequestCount != 2 {
 		t.Fatalf("package content = %#v; requests=%d", content, fileRequestCount)
 	}
 	traversal := client.GetPackageFile(context.Background(), "CrtBase", "../outside.cs")
-	if traversal.Success || !strings.Contains(traversal.Error, "remain inside") || fileRequestCount != 2 {
-		t.Fatalf("traversal path must be rejected before network I/O: %#v; requests=%d", traversal, fileRequestCount)
+	want := `{"success":false,"content-length":0,"project-content-length":0,"error":"File path must remain inside the package Files directory. (Parameter 'filePath')"}`
+	if got := mustJSON(t, traversal); traversal.Success || got != want || fileRequestCount != 2 {
+		t.Fatalf("traversal path must be rejected before network I/O and without a content: %s; requests=%d", got, fileRequestCount)
+	}
+	if absolute := client.GetPackageFile(context.Background(), "CrtBase", "/etc/hosts"); absolute.Content != nil ||
+		absolute.Error != "File path must be relative and remain inside the package Files directory. (Parameter 'filePath')" {
+		t.Fatalf("absolute path = %#v", absolute)
+	}
+	if missing := client.ListPackageFiles(context.Background(), " "); missing.Success || missing.Files == nil {
+		t.Fatalf("a failed listing answers files: [] as clio does: %#v", missing)
+	}
+	// An empty file has a content, a refused one has none.
+	empty := ""
+	if got := mustJSON(t, PackageFileResult{Success: true, Content: &empty}); !strings.Contains(got, `"content":""`) {
+		t.Fatalf("empty file = %s", got)
 	}
 }
 
@@ -476,7 +489,7 @@ func TestGetPackageFileReportsAnUnreadableProjectLikeClio(t *testing.T) {
 	result := newFormsTestClient(t, server.URL).GetPackageFile(context.Background(), "cliogate", "cs/CreatioApiGateway.cs")
 	want := "The generated project 'cliogate.csproj' is unavailable: ClioGate could not complete /rest/CreatioApiGateway/GetPackageFileContent. " +
 		"The package or file may not exist; inspect the Creatio Error.log. If the installed gate artifacts are stale, run install-gate and retry."
-	if !result.Success || result.Content != "using System;" || result.ProjectError != want {
+	if !result.Success || result.Content == nil || *result.Content != "using System;" || result.ProjectError != want {
 		t.Fatalf("result = %#v", result)
 	}
 }
@@ -567,4 +580,43 @@ func newFormsTestClient(t *testing.T, baseURL string) *Client {
 		t.Fatal(err)
 	}
 	return client
+}
+
+// The lookups of list-app-sections (ApplicationInfoService) and list-pages (PageListCommand) word a missing
+// application, and one without a primary package, as clio does.
+func TestApplicationLookupFailuresAreWordedAsClio(t *testing.T) {
+	rows, packages := `[]`, `{"success":true,"packages":[]}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/Login"):
+			_, _ = io.WriteString(w, `{"Code":0}`)
+		case strings.HasSuffix(r.URL.Path, "/GetApplicationPackages"):
+			_, _ = io.WriteString(w, packages)
+		default:
+			_, _ = io.WriteString(w, `{"success":true,"rows":`+rows+`}`)
+		}
+	}))
+	defer server.Close()
+	client, err := NewClient(Config{BaseURL: server.URL, Login: "example-user", Password: "replace-me"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := client.ListAppSections(context.Background(), "UsrMissing"); got.Success || got.Error != "Application 'UsrMissing' not found." {
+		t.Fatalf("sections = %+v", got)
+	}
+	primaryPackage := func(want string) {
+		t.Helper()
+		if _, err := client.resolvePrimaryPackageName(context.Background(), "UsrMissing"); err == nil || err.Error() != want {
+			t.Fatalf("primary package: %v, want %s", err, want)
+		}
+	}
+	primaryPackage("Application 'UsrMissing' not found.")
+	rows = `[{"Name":"x"}]`
+	primaryPackage("Application 'UsrMissing' did not return an id.")
+	rows = `[{"Id":"00000000-0000-0000-0000-000000000001"}]`
+	primaryPackage("Primary package was not found for application 'UsrMissing'.")
+	packages = `{"success":false}`
+	primaryPackage("Failed to load application packages.")
+	packages = `{"success":false,"errorInfo":{"message":"No access."}}`
+	primaryPackage("No access.")
 }

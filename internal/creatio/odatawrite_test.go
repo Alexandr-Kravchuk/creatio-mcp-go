@@ -69,7 +69,7 @@ func TestODataUpdateMetadataGuardAndDeleteConfirmation(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/Login"):
 			io.WriteString(w, `{"Code":0}`)
 		case strings.HasSuffix(r.URL.Path, "/$metadata"):
-			io.WriteString(w, `<Schema><EntityType Name="UsrParityMock"><Property Name="Id" Type="Edm.Guid"/><Property Name="Name" Type="Edm.String"/></EntityType></Schema>`)
+			io.WriteString(w, odataMetadataAnswer(r, `<Schema><EntityType Name="UsrParityMock"><Property Name="Id" Type="Edm.Guid"/><Property Name="Name" Type="Edm.String"/></EntityType></Schema>`))
 		case strings.HasSuffix(r.URL.Path, "/SelectQuery"):
 			// odata-delete looks the record up before its DELETE.
 			io.WriteString(w, `{"success":true,"rows":[{"Id":"00000000-0000-0000-0000-000000000001"}]}`)

@@ -50,7 +50,7 @@ func TestGetComponentInfoAnswersDirectlyAndThroughClioRun(t *testing.T) {
 	}
 
 	alias, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get-component-info",
-		Arguments: map[string]any{"componentType": "crt.Input", "zzz": 1}})
+		Arguments: map[string]any{"args": map[string]any{"componentType": "crt.Input", "zzz": 1}}})
 	if err != nil || alias.IsError {
 		t.Fatalf("alias: %#v %v", alias, err)
 	}

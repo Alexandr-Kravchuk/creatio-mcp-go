@@ -126,6 +126,21 @@ func runLongOperation[T any](ctx context.Context, name string, deadline time.Dur
 	}
 }
 
+// startHeartbeat keeps a read tool's caller informed while the tool runs in the foreground (clio's
+// RunWithProgressAsync). The returned stop waits for the last beat, so none follows the tool's answer.
+func startHeartbeat(progress func(float64, float64, string) error, name string) (stop func()) {
+	if progress == nil {
+		return func() {}
+	}
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		heartbeat(&progressChannel{report: progress}, name,
+			durationFromEnv("CLIO_MCP_HEARTBEAT_INTERVAL_SECONDS", defaultHeartbeatInterval), quit)
+	}()
+	return func() { close(quit); <-done }
+}
+
 func heartbeat(channel *progressChannel, name string, interval time.Duration, stop <-chan struct{}) {
 	if name == "" {
 		name = "operation"

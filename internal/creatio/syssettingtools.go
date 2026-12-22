@@ -39,8 +39,8 @@ const (
 	sysSettingToolUnknownRecovery        = "Retry the operation; if it fails again, inspect the Creatio Error.log."
 )
 
-// SysSettingFailure is clio's classified failure envelope. clio also returns a correlation-id that names
-// its own log line; this server writes no such log, so it returns no ID that nothing could be matched to.
+// SysSettingFailure is clio's classified failure envelope. clio also returns a correlation-id that names the
+// log line it forwards to the client; here only get-schema-name-prefix does (SchemaNamePrefixResult).
 type SysSettingFailure struct {
 	Error          string `json:"error,omitempty"`
 	ErrorCategory  string `json:"error-category,omitempty"`
@@ -80,28 +80,37 @@ func (c *Client) GetSysSetting(ctx context.Context, code string) SysSettingGetRe
 	if strings.TrimSpace(code) == "" {
 		return SysSettingGetResult{Code: code, SysSettingFailure: SysSettingValidationFailure("code is required.")}
 	}
+	valueType, value, err := c.allUsersSettingValue(ctx, code)
+	if err != nil {
+		return SysSettingGetResult{Code: code, SysSettingFailure: sysSettingToolClassify(err, sysSettingToolReadLabel)}
+	}
+	return SysSettingGetResult{Success: true, Code: code, Value: sysSettingToolMask(valueType, value)}
+}
+
+// allUsersSettingValue reads a setting's type and its All-Users default, "" when the setting or that row does
+// not exist.
+func (c *Client) allUsersSettingValue(ctx context.Context, code string) (valueType, value string, err error) {
 	settings, err := c.selectRows(ctx, buildSelectQuery("SysSettings", map[string]string{
 		"Id": "Id", "ValueTypeName": "ValueTypeName",
 	}, map[string]any{"Code": comparisonFilter("Code", code, 1, 3)}, 1))
 	if err != nil {
-		return SysSettingGetResult{Code: code, SysSettingFailure: sysSettingToolClassify(atfReadFailure(err, "SysSettings"), sysSettingToolReadLabel)}
+		return "", "", atfReadFailure(err, "SysSettings")
 	}
 	if len(settings) == 0 {
-		return SysSettingGetResult{Success: true, Code: code}
+		return "", "", nil
 	}
-	valueType := rowString(settings[0], "ValueTypeName")
+	valueType = rowString(settings[0], "ValueTypeName")
 	values, err := c.selectRows(ctx, buildSelectQuery("SysSettingsValue", sysSettingToolValueColumns(), map[string]any{
 		"SysSettings":  comparisonFilter("SysSettings", rowString(settings[0], "Id"), 0, 3),
 		"SysAdminUnit": comparisonFilter("SysAdminUnit", sysSettingToolAllEmployeesID, 0, 3),
 	}, 1))
 	if err != nil {
-		return SysSettingGetResult{Code: code, SysSettingFailure: sysSettingToolClassify(atfReadFailure(err, "SysSettingsValue"), sysSettingToolReadLabel)}
+		return "", "", atfReadFailure(err, "SysSettingsValue")
 	}
-	value := ""
 	if len(values) > 0 {
 		value = sysSettingToolGetValue(valueType, values[0])
 	}
-	return SysSettingGetResult{Success: true, Code: code, Value: sysSettingToolMask(valueType, value)}
+	return valueType, value, nil
 }
 
 // ListSysSettings returns every setting with its All-Users default, in the order Creatio returns the

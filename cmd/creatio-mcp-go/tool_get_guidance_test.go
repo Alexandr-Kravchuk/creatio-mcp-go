@@ -14,7 +14,7 @@ import (
 
 func TestGetGuidanceMissingNameWithoutKnowledgeExplainsTheEmptyCatalog(t *testing.T) {
 	session := knowledgeTestSession(t)
-	for _, args := range []map[string]any{{}, {"name": "list"}} {
+	for _, args := range []map[string]any{{"args": map[string]any{}}, {"name": "list"}} {
 		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get-guidance", Arguments: args})
 		if err != nil {
 			t.Fatal(err)
@@ -22,7 +22,7 @@ func TestGetGuidanceMissingNameWithoutKnowledgeExplainsTheEmptyCatalog(t *testin
 		var response map[string]any
 		_ = json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &response)
 		want := "No guide catalog is available: no compatible verified knowledge bundle is active, or every guide it publishes is disabled by a feature toggle."
-		if len(args) == 0 {
+		if args["name"] == nil {
 			want = "Missing required parameter 'name'. " + want
 		}
 		if response["success"] != false || response["errorCode"] != "guidance-unavailable" || response["error"] != want ||

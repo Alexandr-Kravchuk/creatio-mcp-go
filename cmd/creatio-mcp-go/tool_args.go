@@ -210,9 +210,11 @@ func unknownArgumentError(args map[string]any, valid ...string) string {
 	return strings.Join(parts, " ")
 }
 
-// describeCallerKey strips quote characters so a caller's key cannot close the quoting around it.
+// describeCallerKey is clio's McpToolArgumentSupport.DescribeCallerKey: sanitized for display, at most 120
+// units, and without quote characters, so a caller's key can neither start a line nor close the quoting
+// around it.
 func describeCallerKey(key string) string {
-	return strings.NewReplacer("'", "", "\"", "").Replace(key)
+	return strings.NewReplacer("'", "", "\"", "").Replace(creatio.ThemeWriteSanitize(key, 120))
 }
 
 func joinCallerKeys(keys []string) string {

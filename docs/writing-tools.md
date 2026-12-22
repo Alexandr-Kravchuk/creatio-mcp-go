@@ -39,6 +39,17 @@ not know. Every tool accepts flat arguments and clio's `{"args": {...}}` wrapper
 tool whose own argument is named `args` needs its own handler, as `clio-run` / `clio-run-destructive` have.
 The tool is callable through `clio-run`, `clio-run-destructive` and, when read-only, by its raw name.
 
+A call that sends no arguments record at all is refused before the tool runs, with clio's binder text
+(`missingArgs` in `call_guard.go`); `"args": {}` reaches the tool. A clio tool whose C# method takes no `args`
+record (no parameters, or named scalar ones) must be listed in `toolsWithoutArgsRecord` there. When a tool
+reports a classified failure with a `correlation-id`, `forwardFailure` sends clio's log line for it to the
+client (`notifications/message`, logger `clio.tool.<id>`).
+
+A direct flat call of a tool that clio lists in `tools/list` is refused before the tool runs when one key is not a
+field of its record, or when two keys differ only in casing (`argument_shape.go`; the fields come from the published
+schema). Only the first call per tool and outcome writes clio's `mcp-argument-shape` line to standard error, with the
+key names and never the values. A tool's own answer to an unknown key is therefore reached through `clio-run` or `args`.
+
 ## Annotations and write safety
 
 Where the hints come from (`annotationsOf` in `write_safety.go`):
@@ -135,6 +146,9 @@ work when the call is cancelled first. `compileOperations` / `restartOperations`
 `restart-status` read: clio's states (`running`, `succeeded`/`failed`, `ready`/`timedout`), fields and
 retention (5 minutes after finishing, 50 records, running ones kept). `progressFrom(ctx)` gives a tool the
 raw progress reporter.
+
+Read tools need nothing of this: `withReadDeadline` (`read_deadline.go`) answers for a read that outlives 120 s
+(`CLIO_MCP_READ_DEADLINE_SECONDS`) with clio's `creatio-timeout` envelope and cancels the tool's context.
 
 ## Tests and parity
 

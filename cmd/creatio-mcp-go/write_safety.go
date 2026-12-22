@@ -113,8 +113,9 @@ func requiresConfirmation(name string) bool {
 }
 
 // confirmationRequired is clio's McpDurableCallToolHandler.ConfirmationRequiredResult. It lists the
-// argument names the caller sent, never their values, so a credential is not echoed back.
-func confirmationRequired(name string, args map[string]any) *mcp.CallToolResult {
+// argument names the caller sent, never their values, so a credential is not echoed back. requested is the
+// name the caller used, which may be an old name of the tool.
+func confirmationRequired(requested, name string, args map[string]any) *mcp.CallToolResult {
 	destructive := annotationsOf(name).Destructive
 	reason := "writes durable state to the target (additive)"
 	if destructive {
@@ -125,7 +126,7 @@ func confirmationRequired(name string, args map[string]any) *mcp.CallToolResult 
 		"`clio-run` with {\"command\":\"" + name + "\",\"args\":{…}} (re-supply your " +
 		"own arguments under `args`) — the host gates that call."
 	payload := confirmationPayload{
-		Code: "confirmation-required", CorrelationID: newCorrelationID(), RequestedName: name, CanonicalName: name,
+		Code: "confirmation-required", CorrelationID: newCorrelationID(), RequestedName: requested, CanonicalName: name,
 		Destructive: destructive, WriteCapable: true,
 		Retry: confirmationRetry{Tool: "clio-run", Arguments: map[string]string{"command": name}},
 	}
@@ -162,6 +163,30 @@ func attachDispatchAudit(result *mcp.CallToolResult, name string) {
 		result.Meta = mcp.Meta{}
 	}
 	result.Meta["clio-run"] = map[string]any{"dispatchedTool": name, "destructive": annotationsOf(name).Destructive}
+}
+
+// attachDirectCallAdvisory is McpDurableCallToolHandler.AttachAdvisory: a tool that clio does not list ran by
+// its bare name, so the answer ends with the advertised way to call it, and _meta records the dispatch.
+func attachDirectCallAdvisory(result *mcp.CallToolResult, requested, name string) {
+	if result == nil {
+		return
+	}
+	verb, alias := "Executed", ""
+	if result.IsError {
+		verb = "Attempted"
+	}
+	renamed := !strings.EqualFold(requested, name)
+	if renamed {
+		alias = " Note: '" + requested + "' is a deprecated alias — use '" + name + "'."
+	}
+	result.Content = append(result.Content, &mcp.TextContent{Text: "[clio] " + verb + " '" + name +
+		"' directly; it is not advertised in tools/list." + alias + " Prefer the advertised executor next time: " +
+		"clio-run {\"command\":\"" + name + "\",\"args\":{…}} (discover contracts via get-tool-contract)."})
+	if result.Meta == nil {
+		result.Meta = mcp.Meta{}
+	}
+	result.Meta["durable-invocation"] = map[string]any{"requested-name": requested, "dispatched-tool": name,
+		"via-alias": renamed, "destructive": false, "correlation-id": newCorrelationID()}
 }
 
 // clioRunTarget resolves the executor's command the way clio's ClioRunExecutor does: a missing command is

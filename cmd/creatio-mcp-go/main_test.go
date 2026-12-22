@@ -458,11 +458,7 @@ func TestMCPResponsesIncludeOneTextCopyForEveryHiddenTool(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing test arguments for contract tool %q", name)
 		}
-		calls := []*mcp.CallToolParams{{Name: "clio-run", Arguments: map[string]any{"command": name, "args": args}}}
-		if !requiresConfirmation(name) {
-			calls = append(calls, &mcp.CallToolParams{Name: name, Arguments: args})
-		}
-		for _, call := range calls {
+		for _, call := range callPaths(name, args) {
 			t.Run(name+"/"+call.Name, func(t *testing.T) {
 				result, err := session.CallTool(context.Background(), call)
 				if err != nil || result.IsError {
@@ -482,8 +478,15 @@ func TestMCPResponsesIncludeOneTextCopyForEveryHiddenTool(t *testing.T) {
 
 func assertOneJSONTextContent(t *testing.T, result *mcp.CallToolResult) {
 	t.Helper()
-	if len(result.Content) != 1 {
-		t.Fatalf("content block count = %d, want 1: %#v", len(result.Content), result.Content)
+	// A direct call to a tool absent from tools/list ends with clio's advisory; _meta says so.
+	blocks := result.Content
+	if last := len(blocks) - 1; last > 0 && result.Meta["durable-invocation"] != nil {
+		if advisory, ok := blocks[last].(*mcp.TextContent); ok && strings.HasPrefix(advisory.Text, "[clio] ") {
+			blocks = blocks[:last]
+		}
+	}
+	if len(blocks) != 1 {
+		t.Fatalf("content block count = %d, want 1: %#v", len(blocks), blocks)
 	}
 	textContent, ok := result.Content[0].(*mcp.TextContent)
 	if !ok {

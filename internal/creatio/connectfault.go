@@ -261,8 +261,7 @@ func CommandExceptionText(err error) string {
 }
 
 // providerReadFailure is ClassifyingDataProvider's DataProviderFailureException for a read whose ATF provider
-// caught a connect fault and kept only its text: clio reports it as a ProviderFailure that names the schema,
-// with the provider's text fenced as untrusted data.
+// caught the failure and kept only its text: clio reports it as a ProviderFailure that names the schema.
 type providerReadFailure struct {
 	message string
 	err     error
@@ -272,13 +271,19 @@ func (e *providerReadFailure) Error() string { return e.message }
 func (e *providerReadFailure) Unwrap() error { return e.err }
 
 // atfReadFailure words a failed read the way clio's ATF data provider path does when the read never got an
-// answer; any other failure is returned unchanged.
+// answer (the provider's text is fenced as untrusted data) or got an HTML page, which is Creatio's login page
+// as well as a gateway's error page; any other failure is returned unchanged.
 func atfReadFailure(err error, schemaName string) error {
+	message := "Failed reading records from entity schema '" + schemaName + "'"
+	if err != nil && strings.Contains(err.Error(), "returned HTML instead of JSON") {
+		return &providerReadFailure{err: err, message: message + ": the environment answered with a non-JSON page " +
+			"where a DataService response was expected - either the session was rejected (expired password / login " +
+			"redirect) or the URL does not reach Creatio (proxy, gateway, wrong path)."}
+	}
 	fault, ok := asConnectFault(err)
 	if !ok {
 		return err
 	}
-	message := "Failed reading records from entity schema '" + schemaName + "'"
 	if fenced := DataWriteUntrusted(fault.providerMessage()); fenced != nil {
 		message += ": " + *fenced
 	}

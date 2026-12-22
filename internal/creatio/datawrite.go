@@ -664,17 +664,15 @@ func (c *Client) dataWriteSendOnce(ctx context.Context, method, path string, bod
 	return strings.TrimPrefix(string(payload), "\uFEFF"), nil
 }
 
-// dataWriteGet is clio's ExecuteGetRequest for a read the write tools make (metadata, probes): the body
-// whatever the status, "" when the request failed.
+// dataWriteGet is clio's ExecuteGetRequest for the metadata and the probes: the body whatever the status, ""
+// when the request failed. Like clio it sends no Accept header: Creatio's OData library
+// (Microsoft.AspNetCore.OData 7.7) answers $metadata as JSON when the caller accepts application/json, and
+// the CSDL readers here, as clio's, read the XML it sends otherwise.
 func (c *Client) dataWriteGet(ctx context.Context, path string, timeout time.Duration) string {
 	requestCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	response, _, err := c.doAuthenticated(requestCtx, c.requestClient(), func() (*http.Request, error) {
-		request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, c.serviceURL(path), nil)
-		if err == nil {
-			request.Header.Set("Accept", "application/json")
-		}
-		return request, err
+		return http.NewRequestWithContext(requestCtx, http.MethodGet, c.serviceURL(path), nil)
 	})
 	if err != nil {
 		return ""

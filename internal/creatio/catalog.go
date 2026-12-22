@@ -3,6 +3,7 @@ package creatio
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -91,7 +92,7 @@ type AppSectionsResult struct {
 	ApplicationName    string       `json:"application-name,omitempty"`
 	ApplicationCode    string       `json:"application-code,omitempty"`
 	ApplicationVersion *string      `json:"application-version,omitempty"`
-	Sections           []AppSection `json:"sections"`
+	Sections           []AppSection `json:"sections,omitzero"` // absent on failure, [] for an application without sections
 	Error              string       `json:"error,omitempty"`
 }
 
@@ -121,7 +122,7 @@ func (c *Client) ListAppSections(ctx context.Context, applicationCode string) Ap
 		return AppSectionsResult{Error: err.Error()}
 	}
 	if len(appRows) == 0 {
-		return AppSectionsResult{Error: fmt.Sprintf("Application %q was not found.", applicationCode)}
+		return AppSectionsResult{Error: fmt.Sprintf("Application '%s' not found.", applicationCode)}
 	}
 	app := appRows[0]
 	appID := rowString(app, "Id")
@@ -175,7 +176,7 @@ type PageListResult struct {
 	Count     int            `json:"count"`
 	Total     int            `json:"total"`
 	Truncated bool           `json:"truncated"`
-	Pages     []PageListItem `json:"pages"`
+	Pages     []PageListItem `json:"pages,omitzero"` // absent on failure, [] when nothing matches
 	Error     string         `json:"error,omitempty"`
 }
 
@@ -241,8 +242,11 @@ func (c *Client) resolvePrimaryPackageName(ctx context.Context, appCode string) 
 	if err != nil {
 		return "", err
 	}
-	if len(apps) == 0 || rowString(apps[0], "Id") == "" {
-		return "", fmt.Errorf("Application %q not found.", appCode)
+	if len(apps) == 0 {
+		return "", fmt.Errorf("Application '%s' not found.", appCode)
+	}
+	if rowString(apps[0], "Id") == "" {
+		return "", fmt.Errorf("Application '%s' did not return an id.", appCode)
 	}
 	appIDJSON, _ := json.Marshal(rowString(apps[0], "Id"))
 	response, err := c.postCreatioServiceJSON(ctx, "ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages", appIDJSON, 45*time.Second, maxResponseBytes)
@@ -264,16 +268,16 @@ func (c *Client) resolvePrimaryPackageName(ctx context.Context, appCode string) 
 	}
 	if !decoded.Success {
 		if decoded.ErrorInfo.Message != "" {
-			return "", fmt.Errorf("failed to load application packages: %s", decoded.ErrorInfo.Message)
+			return "", errors.New(decoded.ErrorInfo.Message)
 		}
-		return "", fmt.Errorf("failed to load application packages")
+		return "", errors.New("Failed to load application packages.")
 	}
 	for _, pkg := range decoded.Packages {
 		if pkg.Primary && strings.TrimSpace(pkg.Name) != "" {
 			return pkg.Name, nil
 		}
 	}
-	return "", fmt.Errorf("primary package was not found for application %q", appCode)
+	return "", fmt.Errorf("Primary package was not found for application '%s'.", appCode)
 }
 
 func (c *Client) queryPages(ctx context.Context, packageName, nameFilter, uid string, rowCount int) ([]PageListItem, error) {

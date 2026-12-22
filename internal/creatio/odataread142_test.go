@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -104,6 +105,15 @@ func TestODataReadValidationTexts(t *testing.T) {
 	}
 }
 
+// odataMetadataAnswer is what Creatio's OData library (Microsoft.AspNetCore.OData 7.7.7, measured) answers
+// for $metadata: the CSDL as XML, or as JSON to a caller that accepts application/json.
+func odataMetadataAnswer(r *http.Request, xml string) string {
+	if strings.Contains(r.Header.Get("Accept"), "json") {
+		return `{"$Version":"4.0","$EntityContainer":"Default.Container"}`
+	}
+	return xml
+}
+
 // A canned OData endpoint for the read paths: the classification and the file twin.
 func odataTestClient(t *testing.T, bodies map[string]string) *Client {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +125,9 @@ func odataTestClient(t *testing.T, bodies map[string]string) *Client {
 		}
 		for prefix, body := range bodies {
 			if strings.Contains(r.URL.Path+"?"+r.URL.RawQuery, prefix) {
+				if strings.HasSuffix(prefix, "$metadata") {
+					body = odataMetadataAnswer(r, body)
+				}
 				_, _ = w.Write([]byte(body))
 				return
 			}
@@ -174,6 +187,40 @@ func TestODataReadClassifiesAsClio(t *testing.T) {
 	if got := read("Contact", false, nil); got.Success != true {
 		t.Fatalf("contact = %+v", got)
 	}
+}
+
+// The reads of clio's ODataReadColumnValidationE2ETests, on the part of Activity's type they need.
+func TestODataReadNamesUnknownColumnsFromTheMetadata(t *testing.T) {
+	client := odataTestClient(t, map[string]string{
+		"/odata/Activity?": `{"error":{"code":"","message":"The query specified in the URI is not valid. Could not find a property named 'CategoryId' on type 'Terrasoft.Configuration.OData.Activity'."}}`,
+		"/odata/$metadata": `<?xml version="1.0" encoding="utf-8"?><edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx"><edmx:DataServices>` +
+			`<Schema Namespace="Terrasoft.Configuration.OData" xmlns="http://docs.oasis-open.org/odata/ns/edm">` +
+			`<EntityType Name="BaseEntity"><Key><PropertyRef Name="Id"/></Key><Property Name="Id" Type="Edm.Guid" Nullable="false"/></EntityType>` +
+			`<EntityType Name="ActivityCategory" BaseType="Terrasoft.Configuration.OData.BaseEntity"><Property Name="Name" Type="Edm.String"/></EntityType>` +
+			`<EntityType Name="Activity" BaseType="Terrasoft.Configuration.OData.BaseEntity"><Property Name="Title" Type="Edm.String"/>` +
+			`<Property Name="ActivityCategoryId" Type="Edm.Guid"/><NavigationProperty Name="ActivityCategory" Type="Terrasoft.Configuration.OData.ActivityCategory"/>` +
+			`</EntityType></Schema></edmx:DataServices></edmx:Edmx>`,
+	})
+	check := func(got ODataReadResponse, argument, suggestion string) {
+		t.Helper()
+		if got.Success || *got.ErrorCode != "invalid-query" || len(got.UnknownMembers) != 1 || got.ValidColumnCount == nil || *got.ValidColumnCount != 3 ||
+			!strings.Contains(*got.Error, "Checked against the OData metadata of Activity") {
+			t.Fatalf("%s: %s", argument, mustJSON(t, got))
+		}
+		if member := got.UnknownMembers[0]; member.Argument != argument || member.Name != "CategoryId" || len(member.Suggestions) == 0 || member.Suggestions[0] != suggestion {
+			t.Fatalf("%s: unknown member = %+v, want %s first", argument, member, suggestion)
+		}
+	}
+	columns := []string{"Id", "CategoryId"}
+	check(client.ODataRead142(context.Background(), ODataReadArgs{Entity: "Activity"}, columns, nil), "select", "ActivityCategoryId")
+	path := filepath.Join(t.TempDir(), "activity.json")
+	check(client.ODataReadToFile(context.Background(), ODataReadArgs{Entity: "Activity"}, columns, nil, path), "select", "ActivityCategoryId")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("a rejected read wrote a file")
+	}
+	// A filter reaches a lookup only through its navigation path.
+	filters := &ODataFilters{All: []*ODataFilterCondition{{Field: "CategoryId", Op: "eq", Value: json.RawMessage(`"f51c4643-58e6-df11-971b-001d60e938c6"`)}}}
+	check(client.ODataRead142(context.Background(), ODataReadArgs{Entity: "Activity", Filters: filters}, []string{"Id"}, nil), "filters", "ActivityCategory/Id")
 }
 
 func TestODataReadToFileWritesTheResponseBytes(t *testing.T) {

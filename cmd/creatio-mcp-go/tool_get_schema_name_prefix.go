@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/creatio"
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/redact"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -19,9 +20,13 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
+		var result creatio.SchemaNamePrefixResult
 		if failure != nil {
-			return structuredToolResult(creatio.SchemaNamePrefixConfigurationFailure(redacted(failure))), nil
+			result = creatio.SchemaNamePrefixConfigurationFailure(redacted(failure))
+		} else {
+			result = client.GetSchemaNamePrefix(ctx)
 		}
-		return structuredToolResult(client.GetSchemaNamePrefix(ctx)), nil
+		forwardFailure(ctx, result.CorrelationID, redact.Text(result.LogLine))
+		return structuredToolResult(result), nil
 	})
 }
