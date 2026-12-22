@@ -8,12 +8,10 @@ package creatio
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -42,16 +40,7 @@ var pkgWriteBundledTimings = struct {
 // pkgWriteReadGzipEntry is CompressionUtilities.TryReadFileFromGZip: the content of one entry of clio's .gz
 // package format; found is false when the archive was read to its end without that entry.
 func pkgWriteReadGzipEntry(archivePath, entryPath string) (content []byte, found bool, err error) {
-	file, err := os.Open(archivePath)
-	if err != nil {
-		return nil, false, err
-	}
-	defer file.Close()
-	reader, err := gzip.NewReader(file)
-	if err != nil {
-		return nil, false, err
-	}
-	data, err := io.ReadAll(reader)
+	data, err := ReadPackageArchive(archivePath)
 	if err != nil {
 		return nil, false, err
 	}

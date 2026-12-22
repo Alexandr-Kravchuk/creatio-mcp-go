@@ -189,6 +189,13 @@ func TestAddPackageReadsThePrefixAndDownloadsConfiguration(t *testing.T) {
 	if !directoryExists(filepath.Join(root, "packages", "App1", "Schemas", "AbcApp1LocalizableStrings")) {
 		t.Fatal("prefixed schema missing")
 	}
+	result = AddPackage(context.Background(), AddPackageRequest{Name: "App2", WorkspacePath: root, EnvironmentName: &name,
+		DownloadConfiguration: func(context.Context, string, string, bool) creatio.CommandResult {
+			return creatio.CommandFailure("the site did not answer")
+		}})
+	if text := resultText(result); result.ExitCode != 0 || !strings.HasSuffix(text, "Error: the site did not answer") {
+		t.Fatalf("a failed download: exit %d\n%s", result.ExitCode, text)
+	}
 }
 
 func TestTestProjectsRegisterInSolutions(t *testing.T) {

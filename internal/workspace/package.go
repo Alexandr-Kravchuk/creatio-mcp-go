@@ -147,7 +147,8 @@ func AddPackage(ctx context.Context, request AddPackageRequest) creatio.CommandR
 
 // addPackageFollowUp is the FollowUpChain with DconfChainItem: with an environment name or a build path,
 // and a workspace whose .application/net-core or net-framework folder is missing or empty, the
-// configuration is downloaded once per comma-separated value; the exit codes add up.
+// configuration is downloaded once per comma-separated value. A download that fails is in the messages only:
+// FollowUpChain.Execute drops the exit code of its items, so the created package is still a success.
 func addPackageFollowUp(ctx context.Context, log *Log, layout Layout, request AddPackageRequest) creatio.CommandResult {
 	if request.EnvironmentName == nil && request.BuildZipPath == nil {
 		return log.Result(0)
@@ -165,13 +166,11 @@ func addPackageFollowUp(ctx context.Context, log *Log, layout Layout, request Ad
 	if strings.TrimSpace(value) == "" {
 		return log.Result(0)
 	}
-	total := 0
 	for _, item := range strings.Split(value, ",") {
 		result := request.DownloadConfiguration(ctx, layout.Root, item, isEnvironment)
 		log.Append(result.Messages)
-		total += result.ExitCode
 	}
-	return log.Result(total)
+	return log.Result(0)
 }
 
 type packageCreator struct {
