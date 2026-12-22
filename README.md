@@ -85,4 +85,5 @@ OAuth, .NET Core sites, Windows, knowledge bundles and write safety: [docs/insta
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The JavaScript parser in `internal/jsparser` is a port of Acornima, acorn and Esprima.NET code under
+[their licences](internal/jsparser/LICENSE).

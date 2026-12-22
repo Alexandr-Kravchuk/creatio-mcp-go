@@ -51,7 +51,8 @@ equal answers. Two processes that save a page with no replacing schema at the sa
 ## Known differences
 
 - Nesting. clio's parser refuses a body when its stack runs out: at 378 nested arrays, 319 parentheses, 305 functions,
-  256 objects. This server refuses such a body with the lint's text, from about 1,000 levels; its parser stops at 12,000.
+  256 objects. This server refuses such a body with the lint's text, from about 1,000 levels; its parser stops at
+  4,000 functions or 12,000 brackets.
 - `newModifiedOn` and `conflictDetails.modifiedOn`: clio prints the date in its host's culture, this server the value
   Creatio sent.
 - SignalR presence uses the WebSockets transport only; clio falls back to the other two.

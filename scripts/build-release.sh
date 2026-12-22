@@ -29,6 +29,8 @@ for target in "${targets[@]}"; do
   (cd "$repo_root" && CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath \
     -ldflags "-s -w -X main.buildID=$version" -o "$stage/$binary" ./cmd/creatio-mcp-go)
   cp "$repo_root/LICENSE" "$repo_root/README.md" "$repo_root/.env.example" "$stage/"
+  # The JavaScript parser is a port of BSD and MIT code, whose notices must travel with the binary.
+  cp "$repo_root/internal/jsparser/LICENSE" "$stage/LICENSE-jsparser"
 done
 
 darwin_binaries=()
