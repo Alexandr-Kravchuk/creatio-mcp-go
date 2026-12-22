@@ -125,8 +125,8 @@ type Node struct {
 	LiteralKind LiteralKind
 	// PropertyKind is set for the properties of an object literal or pattern and for methods.
 	PropertyKind PropertyKind
-	// DeclarationKind is set for a variable declaration. It is zero for "using" followed by a name that
-	// starts with an escape, which Acornima does not tell apart.
+	// DeclarationKind is set for a variable declaration. It is zero for "using" when the name after
+	// it has an escape beyond its first character: Acornima sets no kind there.
 	DeclarationKind DeclarationKind
 
 	// Computed marks a[b] and { [a]: b }.

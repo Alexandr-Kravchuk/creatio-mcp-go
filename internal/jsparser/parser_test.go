@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -206,6 +207,21 @@ func TestDeepNestingIsRefusedAndDoesNotCrash(t *testing.T) {
 	}
 	if _, err := ParseScript(strings.Repeat("(", 5000) + "a" + strings.Repeat(")", 5000)); err != nil {
 		t.Errorf("5000 parentheses: %v", err)
+	}
+}
+
+// Every block passes its var names outwards. Copying them into all outer scopes took gigabytes here.
+func TestVarInNestedBlocksStaysCheap(t *testing.T) {
+	const levels = 11_000
+	source := strings.Repeat("{var a;", levels) + strings.Repeat("}", levels)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if _, err := ParseScript(source); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	if used := (after.TotalAlloc - before.TotalAlloc) >> 20; used > 300 {
+		t.Errorf("parsing %d bytes allocated %d MB", len(source), used)
 	}
 }
 

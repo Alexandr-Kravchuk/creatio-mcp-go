@@ -108,10 +108,23 @@ func (l *nameList) contains(name string) bool {
 	return false
 }
 
+// merge adds the names of another list, which is no longer used then.
+func (l *nameList) merge(other *nameList) {
+	if len(l.names) < len(other.names) {
+		*l, *other = *other, *l
+	}
+	for _, name := range other.names {
+		if !l.contains(name) {
+			l.add(name)
+		}
+	}
+}
+
 type scope struct {
 	flags scopeFlags
 	// varScope and thisScope are the places of the scopes that "var" and "this" belong to.
-	varScope, thisScope       int
+	varScope, thisScope int
+	// vars holds the names declared with var in the scope and in the blocks inside it that have ended.
 	vars, lexicals, functions nameList
 }
 
@@ -349,7 +362,13 @@ func (p *parser) enterScope(flags scopeFlags) {
 	p.scopes = append(p.scopes, s)
 }
 
-func (p *parser) exitScope() { p.scopes = p.scopes[:len(p.scopes)-1] }
+func (p *parser) exitScope() {
+	last := len(p.scopes) - 1
+	if s := &p.scopes[last]; s.flags&scopeVar == 0 {
+		p.scopes[last-1].vars.merge(&s.vars)
+	}
+	p.scopes = p.scopes[:last]
+}
 
 func (p *parser) scope() *scope { return &p.scopes[len(p.scopes)-1] }
 
@@ -417,17 +436,20 @@ func (p *parser) declareName(id *Node, binding bindingType) {
 	}
 }
 
-// declareVar adds a var to every scope up to its function. The parameter of "catch (e)" does not clash.
+// declareVar adds a var to the current scope and looks for a clash in every scope up to its function. The
+// parameter of "catch (e)" does not clash. The outer scopes get the name when the current one ends, because
+// adding it to each of them at once is slow in deeply nested blocks.
 func (p *parser) declareVar(name string) (clash bool) {
-	for i := len(p.scopes) - 1; i >= 0; i-- {
+	current := p.scope()
+	if current.vars.contains(name) {
+		return false
+	}
+	current.vars.add(name)
+	for i := len(p.scopes) - 1; i >= current.varScope; i-- {
 		s := &p.scopes[i]
 		if s.lexicals.contains(name) && (s.flags&scopeSimpleCatch == 0 || s.lexicals.names[0] != name) ||
 			s.flags&scopeFunctionsAsVar == 0 && s.functions.contains(name) {
 			return true
-		}
-		s.vars.add(name)
-		if s.flags&scopeVar != 0 {
-			break
 		}
 	}
 	return false
