@@ -161,6 +161,10 @@ func TestPageCheckMergedConfig(t *testing.T) {
 			}
 		})
 	}
+	unread := func(bool) (pageCheckPageRead, error) { return found, errors.New("no page") }
+	if got := pageRuleMergedConfig("UsrPage", "", unread, nil); got != (pageCheckBase{}) {
+		t.Errorf("a failed read without a log resolves to %+v", got)
+	}
 	if got := pageRuleMergedConfig(" ", "", func(bool) (pageCheckPageRead, error) { t.Error("read"); return found, nil }, nil); got != (pageCheckBase{}) {
 		t.Errorf("a blank name resolves to %+v", got)
 	}

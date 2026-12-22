@@ -38,7 +38,8 @@ func pageRuleChartTypeDefinitions(ctx context.Context, platformVersion string) (
 	return pageCheckChartTypes(catalog)
 }
 
-// pageCheckMobileCatalogs is what ValidateMobilePage takes from the component registries.
+// pageCheckMobileCatalogs is what ValidateMobilePage takes from the component registries; it compares all
+// these names ignoring case.
 type pageCheckMobileCatalogs struct {
 	Allowed []string // the types of the mobile registry
 	WebOnly []string // the types only the web registry has
@@ -120,7 +121,8 @@ func pageRuleMobilePageChecks(body string, verdict pageRuleResult, resolveBase f
 
 const pageCheckDegradedValidation = "the mobile apply oracle falls back to the insert-path-seeded base and the data-source check reports that it did not run."
 
-// pageCheckPageRead is what get-page answers for the merged config of a page.
+// pageCheckPageRead is what get-page answers for the merged config of a page. A failure get-page reports itself
+// is a Reason; an error next to it is one get-page did not get to handle, such as an unknown environment.
 type pageCheckPageRead struct {
 	Found  bool
 	Reason string // why the page has no bundle, "" when get-page did not say
@@ -130,10 +132,14 @@ type pageCheckPageRead struct {
 // pageRuleMergedConfig is PageMergedConfigResolver.ResolveMergedConfig: the config a body is checked against.
 // read reads the page; with excludeOwnBody it leaves the page's own body out of the merge, because every mode
 // but append replaces that body. A page that cannot be read gives an empty base and a redacted warning. A
-// cancelled read gives neither: clio lets the cancellation through, so the caller checks its context.
+// cancelled read gives neither: clio lets the cancellation through, so the caller checks its context. warn may
+// be nil.
 func pageRuleMergedConfig(schemaName, mode string, read func(excludeOwnBody bool) (pageCheckPageRead, error), warn func(message string)) pageCheckBase {
 	if read == nil || pageCheckBlank(schemaName) {
 		return pageCheckBase{}
+	}
+	if warn == nil {
+		warn = func(string) {}
 	}
 	page, err := read(!pageCheckIsWord(mode, "append"))
 	head := "Validation base for '" + schemaName + "' "

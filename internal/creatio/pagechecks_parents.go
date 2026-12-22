@@ -1,5 +1,7 @@
 package creatio
 
+import "iter"
+
 // pageRuleReadDiff is PageParentNameValidation.ReadDiff: viewConfigDiff read as JSONH, then as strict JSON.
 func pageRuleReadDiff(body string) *jnode {
 	section, found := readPageSection(body, "SCHEMA_VIEW_CONFIG_DIFF", "SCHEMA_DIFF")
@@ -20,7 +22,7 @@ func pageRuleParentNames(body string, inherited []string) pageRuleResult {
 	}
 	operations := pageCheckOperations(pageRuleReadDiff(body))
 	known := pageCheckKnownNames(operations, inherited)
-	for _, operation := range pageCheckParentOperations(operations) {
+	for operation := range pageCheckParentOperations(operations) {
 		name := pageCheckField(operation, "name")
 		if inherited != nil && pageCheckIs(pageCheckField(operation, "operation"), "move") && !known.has(pageCheckOr(name)) {
 			continue
@@ -43,23 +45,25 @@ func pageCheckRemovesElement(operation *jnode) bool {
 	return pageCheckIs(pageCheckField(operation, "operation"), "remove") && !operation.get("properties").isArray()
 }
 
-// pageCheckParentOperations keeps the operations that place an element: inserts, and moves of elements this
-// body does not remove.
-func pageCheckParentOperations(operations []*jnode) []*jnode {
+// pageCheckParentOperations yields the operations that place an element: inserts, and moves of elements this
+// body does not remove. Each one is examined only when its turn comes, as in clio's lazy query, which decides
+// which of two unreadable values throws.
+func pageCheckParentOperations(operations []*jnode) iter.Seq[*jnode] {
 	var removed []*string
 	for _, operation := range operations {
 		if pageCheckRemovesElement(operation) {
 			removed = append(removed, pageCheckField(operation, "name"))
 		}
 	}
-	var placing []*jnode
-	for _, operation := range operations {
-		kind := pageCheckField(operation, "operation")
-		if pageCheckIs(kind, "insert") || pageCheckIs(kind, "move") && !pageCheckContains(removed, pageCheckField(operation, "name")) {
-			placing = append(placing, operation)
+	return func(yield func(*jnode) bool) {
+		for _, operation := range operations {
+			kind := pageCheckField(operation, "operation")
+			places := pageCheckIs(kind, "insert") || pageCheckIs(kind, "move") && !pageCheckContains(removed, pageCheckField(operation, "name"))
+			if places && !yield(operation) {
+				return
+			}
 		}
 	}
-	return placing
 }
 
 func pageCheckContains(values []*string, wanted *string) bool {

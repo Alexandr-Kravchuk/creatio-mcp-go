@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -409,8 +410,12 @@ func (r *pageCheckReader) readValue() bool {
 		return false
 	case '"', '\'':
 		r.pos++
+		start := r.pos
 		text := r.quoted(c)
-		if date, ok := pageCheckReadDate(text); ok {
+		if slices.Contains(r.text[start:r.pos], '\\') {
+			start = 0 // a string with an escape is read from a buffer of its own
+		}
+		if date, ok := pageCheckReadDate(text, start); ok {
 			r.scalar(&jnode{kind: pageCheckDate, text: date})
 		} else {
 			r.scalar(newString(text))
@@ -858,12 +863,12 @@ func (r *pageCheckReader) container() *jnode {
 
 // pageCheckReadDate is DateTimeUtils.TryParseDateTime: the ISO form with a 'T' and seconds, or /Date(ms)/. A
 // date with an offset is kept in the time zone of this machine, as clio keeps it.
-func pageCheckReadDate(text string) (string, bool) {
+func pageCheckReadDate(text string, start int) (string, bool) {
 	if len(text) < 9 || len(text) > 40 || !strings.HasPrefix(text, "/Date(") && (text[0] < '0' || text[0] > '9') {
 		return "", false
 	}
 	if text[0] == '/' {
-		return pageCheckReadScriptDate(text)
+		return pageCheckReadScriptDate(text, start)
 	}
 	if len(text) < 19 || text[10] != 'T' || text[4] != '-' || text[7] != '-' || text[13] != ':' || text[16] != ':' {
 		return "", false
@@ -938,21 +943,25 @@ func pageCheckDateZone(zone string) (offset time.Duration, zoned, ok bool) {
 	return offset, zoned, at == len(zone)
 }
 
-func pageCheckReadScriptDate(text string) (string, bool) {
+// pageCheckReadScriptDate reads /Date(milliseconds+hhmm)/. The offset only has to be there: its value is not
+// used. Newtonsoft compares the length of the string with a position in the whole text, so the minutes of a
+// string further on are not looked at; start is where the string begins.
+func pageCheckReadScriptDate(text string, start int) (string, bool) {
 	inner, ok := strings.CutSuffix(strings.TrimPrefix(text, "/Date("), ")/")
-	if !ok {
+	if !ok || strings.HasPrefix(inner, "+") {
 		return "", false
 	}
+	const head = len("/Date(")
 	at := strings.IndexByte(inner[min(1, len(inner)):], '+')
 	if at < 0 {
 		at = strings.IndexByte(inner[min(1, len(inner)):], '-')
 	}
 	if at >= 0 {
-		var zone string
-		inner, zone = inner[:at+1], inner[at+2:]
-		if len(zone) < 2 || strings.Trim(zone[:2], "0123456789") != "" {
+		sign := head + 1 + at
+		if !pageCheckIsPair(text[sign+1:]) || len(text)-(sign+start) > 5 && !pageCheckIsPair(text[sign+3:]) {
 			return "", false
 		}
+		inner = inner[:at+1]
 	}
 	milliseconds, err := strconv.ParseInt(inner, 10, 64)
 	if err != nil {
@@ -1064,4 +1073,13 @@ func pageCheckWrite(out *bytes.Buffer, node *jnode, newLine, indent string) {
 	default:
 		out.WriteString(node.text)
 	}
+}
+
+// pageCheckIsPair: the text begins with two digits, or with a minus and a digit.
+func pageCheckIsPair(text string) bool {
+	if len(text) < 2 {
+		return false
+	}
+	_, err := strconv.ParseInt(text[:2], 10, 32)
+	return err == nil && text[0] != '+'
 }
