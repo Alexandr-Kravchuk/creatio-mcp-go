@@ -39,9 +39,14 @@ func init() {
 		if failure != nil {
 			return structuredToolResult(creatio.PageCreateResponse{Error: redacted(failure)}), nil
 		}
-		response := client.CreatePage(ctx, creatio.PageCreateRequest{SchemaName: input.SchemaName, Template: input.Template,
-			PackageName: input.PackageName, Caption: input.Caption, Description: input.Description,
-			EntitySchemaName: input.EntitySchemaName, CaptionCulture: input.CaptionCulture, OptionalProperties: input.OptionalProperties})
+		var response creatio.PageCreateResponse
+		if err := client.InPageQueue(ctx, func() {
+			response = client.CreatePage(ctx, creatio.PageCreateRequest{SchemaName: input.SchemaName, Template: input.Template,
+				PackageName: input.PackageName, Caption: input.Caption, Description: input.Description,
+				EntitySchemaName: input.EntitySchemaName, CaptionCulture: input.CaptionCulture, OptionalProperties: input.OptionalProperties})
+		}); err != nil {
+			return nil, err
+		}
 		if response.Success {
 			if strings.TrimSpace(response.Note) == "" {
 				response.Note = creatio.PageWriteCompileNotRequiredNote

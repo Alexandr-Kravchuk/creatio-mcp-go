@@ -1,6 +1,7 @@
 package creatio
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -37,12 +38,12 @@ func TestValidatePageParentsWarnsWithoutKnownContainersAndFailsWithThem(t *testi
 	warned := mustValidatePage(t, PageValidateRequest{Body: body})
 	want := "Element 'UsrButton' has unresolved parentName 'UsrMissing'."
 	if !warned.Valid || len(warned.Validation.Errors) != 0 ||
-		!slices.Equal(warned.Validation.Warnings, []string{want + pageParentUnverifiedHint, PageValidateGapWarning}) {
+		!slices.Equal(warned.Validation.Warnings, []string{want + pageParentUnverifiedHint}) {
 		t.Fatalf("warned = %#v", warned)
 	}
 	failed := mustValidatePage(t, PageValidateRequest{Body: body, KnownContainers: []string{}})
 	if failed.Valid || failed.Validation.ContentOK || !slices.Equal(failed.Validation.Errors, []string{want}) ||
-		!slices.Equal(failed.Validation.Warnings, []string{PageValidateGapWarning}) {
+		len(failed.Validation.Warnings) != 0 {
 		t.Fatalf("failed = %#v", failed)
 	}
 	known := mustValidatePage(t, PageValidateRequest{Body: body, KnownContainers: []string{"UsrMissing"}})
@@ -69,10 +70,7 @@ func TestValidatePageParentsKnowsTheDiffsOwnElements(t *testing.T) {
 	}
 	// clio 8.1.0.142 answers these three errors for this diff (with propertyName on every operation, which its
 	// placement-slot check requires).
-	result, err := ValidatePageParents(pageParentsBody(t, diff), []string{"Gone", "Kept", "Header"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	result := pageRuleParentNames(pageParentsBody(t, diff), []string{"Gone", "Kept", "Header"})
 	want := []string{
 		"Element 'UsrC' has unresolved parentName 'UsrIgnored'. Closest known element: 'UsrDeep'.",
 		"Element 'UsrD' has unresolved parentName 'Gone'. Closest known element: 'Kept'.",
@@ -84,15 +82,15 @@ func TestValidatePageParentsKnowsTheDiffsOwnElements(t *testing.T) {
 }
 
 func TestValidatePageParentsClosestNameAndCasts(t *testing.T) {
-	result, _ := ValidatePageParents(pageParentsBody(t, []any{pageParentInsert("UsrButton", "AB", nil)}), []string{"AD", "AC"})
+	result := pageRuleParentNames(pageParentsBody(t, []any{pageParentInsert("UsrButton", "AB", nil)}), []string{"AD", "AC"})
 	if !slices.Equal(result.Errors, []string{"Element 'UsrButton' has unresolved parentName 'AB'. Closest known element: 'AC'."}) {
 		t.Fatalf("tie = %q", result.Errors)
 	}
-	result, _ = ValidatePageParents(pageParentsBody(t, []any{map[string]any{"operation": "insert", "parentName": "Missing"}}), []string{"Header"})
+	result = pageRuleParentNames(pageParentsBody(t, []any{map[string]any{"operation": "insert", "parentName": "Missing"}}), []string{"Header"})
 	if !slices.Equal(result.Errors, []string{"Element '' has unresolved parentName 'Missing'. Closest known element: 'Header'."}) {
 		t.Fatalf("no name = %q", result.Errors)
 	}
-	result, _ = ValidatePageParents(pageParentsBody(t, []any{map[string]any{"operation": "insert", "name": "UsrButton", "parentName": 7}}), []string{"7"})
+	result = pageRuleParentNames(pageParentsBody(t, []any{map[string]any{"operation": "insert", "name": "UsrButton", "parentName": 7}}), []string{"7"})
 	if len(result.Errors) != 0 {
 		t.Fatalf("a number parent is read as its text: %q", result.Errors)
 	}
@@ -101,7 +99,7 @@ func TestValidatePageParentsClosestNameAndCasts(t *testing.T) {
 		`[{"operation": "insert", "name": "UsrButton", "parentName": ["x"]}]`:     "Cannot cast Newtonsoft.Json.Linq.JArray to Newtonsoft.Json.Linq.JToken.",
 	} {
 		body := strings.Replace(pageParentsBody(t, []any{}), "/**SCHEMA_VIEW_CONFIG_DIFF*/[]", "/**SCHEMA_VIEW_CONFIG_DIFF*/"+diff, 1)
-		if _, err := ValidatePage(PageValidateRequest{Body: body, KnownContainers: []string{}}); err == nil || err.Error() != want {
+		if _, err := ValidatePage(context.Background(), PageValidateRequest{Body: body, KnownContainers: []string{}}); err == nil || err.Error() != want {
 			t.Errorf("%s: err = %v", diff, err)
 		}
 	}

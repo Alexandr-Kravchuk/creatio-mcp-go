@@ -42,7 +42,7 @@ func redactFailureContent(result *mcp.CallToolResult) {
 	var firstText string
 	for _, content := range result.Content {
 		if text, ok := content.(*mcp.TextContent); ok {
-			text.Text = redact.Text(text.Text)
+			text.Text = redact.SerializedText(text.Text)
 			if firstText == "" {
 				firstText = text.Text
 			}

@@ -36,7 +36,7 @@ still open.
 Still different from clio, each with its reason in the area report: a call without `environment-name`
 goes to this server's default target, where clio 8.1.0.142 refuses it; `git`-type knowledge sources are not
 installed or updated here; `validate-page` runs a declared subset of clio's rules (the `known-containers`
-check is among those not run).
+check is among those not run). *(Closed: [page validation](page-validation-status.md).)*
 
 ### Second wave (streams a and b)
 

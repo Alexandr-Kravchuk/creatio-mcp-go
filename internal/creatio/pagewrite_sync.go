@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/redact"
 )
 
 // PageSyncPageInput is clio's PageSyncPageInput.
@@ -52,41 +55,98 @@ type PageSyncPageResult struct {
 	ConflictDetails     *PageConflictDetails    `json:"conflict-details,omitempty"`
 }
 
-// PageSyncPrepass runs the per-page checks that need no environment: the syntax gate and, for the first
-// occurrence of each schema, client-side validation. A nil entry is a page still to be saved.
-func PageSyncPrepass(request PageSyncRequest) []*PageSyncPageResult {
-	results := make([]*PageSyncPageResult, len(request.Pages))
-	seen := map[string]bool{}
-	for index, page := range request.Pages {
-		if !pageWriteIsMobileBody(page.Body) {
-			if _, err := classicPageParse(page.Body); err != nil {
-				message := pageWriteSyncSyntaxMessage(page, pageValidateSyntaxMessage(page.Body, err), request.Validate)
-				results[index] = &PageSyncPageResult{SchemaName: page.SchemaName, Error: message,
+// PageSyncBatch is one sync-pages call: the pages that already have their answer and what the rest still need.
+type PageSyncBatch struct {
+	target  PageWriteTarget
+	request PageSyncRequest
+	// results hold an answer per page; nil is a page still to be saved.
+	results []*PageSyncPageResult
+	lint    []pageLintVerdict
+	stored  *pageStoredKeys
+	version string
+}
+
+// pageSyncFailurePrefix starts the error of a page its own body fails.
+const pageSyncFailurePrefix = "Client-side validation failed: "
+
+// NewPageSyncBatch answers the pages their own bodies fail, before anything is saved and whether or not the
+// environment can be used. A schema that appears twice is judged at its turn the second time: the first save
+// may register the keys the second body needs. err is an exception clio lets escape the tool.
+func NewPageSyncBatch(ctx context.Context, target PageWriteTarget, request PageSyncRequest) (batch *PageSyncBatch, err error) {
+	batch = &PageSyncBatch{target: target, request: request, stored: newPageStoredKeys(),
+		results: make([]*PageSyncPageResult, len(request.Pages)), lint: make([]pageLintVerdict, len(request.Pages))}
+	if request.Validate {
+		bodies := make([]string, len(request.Pages))
+		for index, page := range request.Pages {
+			bodies[index] = page.Body
+		}
+		batch.version = target.platformVersion(ctx, bodies...)
+	}
+	err = pageRuleGuard(func() {
+		seen := map[string]bool{}
+		for index, page := range request.Pages {
+			var syntax string
+			if batch.lint[index], syntax = pageLintBody(page.Body); syntax != "" {
+				message := pageSyncSyntaxMessage(page, syntax, request.Validate)
+				batch.results[index] = &PageSyncPageResult{SchemaName: page.SchemaName, Error: message,
 					Validation: &PageValidationOutcomes{Errors: []string{message}}}
 				continue
 			}
+			repeated := seen[page.SchemaName]
+			seen[page.SchemaName] = true
+			batch.results[index] = batch.bodyFailure(ctx, page, batch.lint[index], repeated)
 		}
-		deferContent := seen[page.SchemaName]
-		seen[page.SchemaName] = true
-		if pageWriteIsMobileBody(page.Body) || !request.Validate || deferContent {
-			continue
-		}
-		if validation := pageWriteSyncValidate(page); !validation.MarkersOK || !validation.JSSyntaxOK || !validation.ContentOK {
-			results[index] = &PageSyncPageResult{SchemaName: page.SchemaName, Validation: validation,
-				Error: "Client-side validation failed: " + strings.Join(validation.Errors, "; ")}
-		}
-	}
-	return results
+	})
+	return batch, err
 }
 
-// PageSyncFillPending answers every page still to be saved with one failure (an unusable environment).
-func PageSyncFillPending(results []*PageSyncPageResult, request PageSyncRequest, message string) PageSyncResponse {
-	for index := range results {
-		if results[index] == nil {
-			results[index] = &PageSyncPageResult{SchemaName: request.Pages[index].SchemaName, Error: message}
+// bodyFailure is TryMaterialiseDeterministicFailure and TryMaterialiseChartWidgetFailure for a web page. The
+// lint blocks with validate=false too.
+func (b *PageSyncBatch) bodyFailure(ctx context.Context, page PageSyncPageInput, lint pageLintVerdict, repeated bool) *PageSyncPageResult {
+	if pageWriteIsMobileBody(page.Body) {
+		return nil
+	}
+	if b.request.Validate && !repeated {
+		if verdict := pageSyncVerdict(page.Body, page.Resources, b.storedKeys(ctx, page)); !verdict.valid() {
+			return b.refuse(page, verdict)
 		}
 	}
-	return pageSyncResponse(results)
+	if lint.failure != "" {
+		return &PageSyncPageResult{SchemaName: page.SchemaName, Error: lint.failure,
+			Validation: &PageValidationOutcomes{MarkersOK: b.request.Validate, JSSyntaxOK: true, Errors: []string{lint.failure}}}
+	}
+	if b.request.Validate {
+		if charts := pageChartVerdict(ctx, page.Body, b.version); !charts.valid() {
+			return &PageSyncPageResult{SchemaName: page.SchemaName, Error: pageSyncFailurePrefix + strings.Join(charts.Errors, "; "),
+				Validation: &PageValidationOutcomes{MarkersOK: true, JSSyntaxOK: true, Errors: charts.Errors}}
+		}
+	}
+	return nil
+}
+
+func (b *PageSyncBatch) refuse(page PageSyncPageInput, verdict *PageValidationOutcomes) *PageSyncPageResult {
+	return &PageSyncPageResult{SchemaName: page.SchemaName, Validation: b.withStoredKeyWarning(page, verdict),
+		Error: pageSyncFailurePrefix + strings.Join(verdict.Errors, "; ")}
+}
+
+func (b *PageSyncBatch) storedKeys(ctx context.Context, page PageSyncPageInput) func() []string {
+	return func() []string {
+		return b.target.storedKeys(ctx, &PageUpdateRequest{SchemaName: page.SchemaName, Body: page.Body, stored: b.stored})
+	}
+}
+
+func (b *PageSyncBatch) withStoredKeyWarning(page PageSyncPageInput, validation *PageValidationOutcomes) *PageValidationOutcomes {
+	return pageWriteSyncWarnings(validation, b.stored.warning(pageKeyTarget{schemaName: page.SchemaName}))
+}
+
+// Fail answers every page still to be saved with one failure (an unusable environment).
+func (b *PageSyncBatch) Fail(message string) PageSyncResponse {
+	for index := range b.results {
+		if b.results[index] == nil {
+			b.results[index] = &PageSyncPageResult{SchemaName: b.request.Pages[index].SchemaName, Error: message}
+		}
+	}
+	return pageSyncResponse(b.results)
 }
 
 func pageSyncResponse(results []*PageSyncPageResult) PageSyncResponse {
@@ -98,47 +158,66 @@ func pageSyncResponse(results []*PageSyncPageResult) PageSyncResponse {
 	return response
 }
 
-// SyncPages saves the pages the prepass left pending.
-func (c *Client) SyncPages(ctx context.Context, request PageSyncRequest, results []*PageSyncPageResult) PageSyncResponse {
-	for index := range results {
-		if results[index] != nil {
-			continue
-		}
-		result := c.syncPage(ctx, request, request.Pages[index])
-		results[index] = &result
+// Save saves the pages that have no answer yet, in order. What their checks need from the parent schemas is
+// read before the first save.
+func (b *PageSyncBatch) Save(ctx context.Context) PageSyncResponse {
+	if !slices.Contains(b.results, nil) {
+		return pageSyncResponse(b.results)
 	}
-	return pageSyncResponse(results)
+	bases := make([]pageMergedBase, len(b.results))
+	for index, page := range b.request.Pages {
+		if b.results[index] == nil && b.request.Validate {
+			bases[index] = b.target.syncBase(ctx, page)
+		}
+	}
+	if err := b.target.Client.InPageQueue(ctx, func() {
+		for index, page := range b.request.Pages {
+			if b.results[index] == nil {
+				result := b.savePage(ctx, page, b.lint[index], bases[index])
+				b.results[index] = &result
+			}
+		}
+	}); err != nil {
+		return b.Fail(err.Error())
+	}
+	return pageSyncResponse(b.results)
 }
 
-func pageWriteSyncSyntaxMessage(page PageSyncPageInput, syntax string, validate bool) string {
-	if !validate || len(pageValidateMarkerIntegrity(page.Body)) > 0 {
+// pageSyncSyntaxMessage is ResolvePrePassSyntaxFailureMessage: a content rule that explains the syntax error is
+// reported instead of it.
+func pageSyncSyntaxMessage(page PageSyncPageInput, syntax string, validate bool) string {
+	if markers := pageRuleMarkerIntegrity(page.Body); !validate || !markers.valid() {
 		return syntax
 	}
-	if errors := pageWriteSyncValidate(page).Errors; len(errors) > 0 {
-		return "Client-side validation failed: " + strings.Join(errors, "; ")
+	if problems := pageSyncVerdict(page.Body, page.Resources, nil).Errors; len(problems) > 0 {
+		return pageSyncFailurePrefix + strings.Join(problems, "; ")
 	}
 	return syntax
 }
 
-// pageWriteSyncValidate is PageSyncTool.ValidateBody with the checks this server has.
-func pageWriteSyncValidate(page PageSyncPageInput) *PageValidationOutcomes {
-	markers := pageValidateMarkerIntegrity(page.Body)
-	errors := append([]string{}, markers...)
-	contentOK := true
-	if len(markers) == 0 {
-		if content := pageValidateMarkerContent(page.Body); len(content) > 0 {
-			contentOK = false
-			errors = append(errors, content...)
-		} else if _, ok := pageWriteParseResources(page.Resources); !ok {
-			contentOK = false
-			errors = append(errors, pageWriteInvalidResources)
+// checkPage is TryValidatePage: the verdict of a page about to be saved, or the answer that refuses it.
+func (b *PageSyncBatch) checkPage(ctx context.Context, page PageSyncPageInput, base pageMergedBase) (*PageValidationOutcomes, *PageSyncPageResult) {
+	if pageWriteIsMobileBody(page.Body) {
+		resources, _ := pageRuleParseResources(page.Resources)
+		verdict := pageMobileVerdict(ctx, page.Body, b.version, resources, base.source())
+		if !verdict.ContentOK {
+			return nil, &PageSyncPageResult{SchemaName: page.SchemaName, Validation: verdict,
+				Error: pageMobileFailurePrefix + strings.Join(verdict.Errors, "; ")}
 		}
+		return verdict, nil
 	}
-	outcome := &PageValidationOutcomes{MarkersOK: len(markers) == 0, JSSyntaxOK: true, ContentOK: contentOK}
-	if len(errors) > 0 {
-		outcome.Errors = errors
+	verdict := pageSyncVerdict(page.Body, page.Resources, b.storedKeys(ctx, page))
+	if !verdict.valid() {
+		return nil, b.refuse(page, verdict)
 	}
-	return outcome
+	sources := pageRuleDataSourceReferences(page.Body, base.source().model())
+	verdict.warn(sources.Warnings...)
+	if !sources.valid() {
+		verdict.reject(sources.Errors...)
+		return nil, &PageSyncPageResult{SchemaName: page.SchemaName, Validation: verdict,
+			Error: pageSyncFailurePrefix + strings.Join(sources.Errors, "; ")}
+	}
+	return verdict, nil
 }
 
 func pageWriteSyncWarnings(validation *PageValidationOutcomes, warnings ...string) *PageValidationOutcomes {
@@ -159,47 +238,49 @@ func pageWriteSyncWarnings(validation *PageValidationOutcomes, warnings ...strin
 	return &copied
 }
 
-func (c *Client) syncPage(ctx context.Context, request PageSyncRequest, page PageSyncPageInput) (result PageSyncPageResult) {
+// savePage is SyncSinglePage. A fault of one page does not stop the others.
+func (b *PageSyncBatch) savePage(ctx context.Context, page PageSyncPageInput, lint pageLintVerdict, base pageMergedBase) (result PageSyncPageResult) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			result = PageSyncPageResult{SchemaName: page.SchemaName, Error: pageWriteRecoveredText(recovered)}
+			result = PageSyncPageResult{SchemaName: page.SchemaName, Error: redact.Text(pageWriteRecoveredText(recovered))}
 		}
 	}()
+	c, request := b.target.Client, b.request
 	var validation *PageValidationOutcomes
 	if request.Validate {
-		if pageWriteIsMobileBody(page.Body) {
-			validation = &PageValidationOutcomes{MarkersOK: true, JSSyntaxOK: true, ContentOK: true}
-		} else {
-			validation = pageWriteSyncValidate(page)
-			if !validation.MarkersOK || !validation.JSSyntaxOK || !validation.ContentOK {
-				return PageSyncPageResult{SchemaName: page.SchemaName, Validation: validation,
-					Error: "Client-side validation failed: " + strings.Join(validation.Errors, "; ")}
-			}
+		var refusal *PageSyncPageResult
+		if validation, refusal = b.checkPage(ctx, page, base); refusal != nil {
+			return *refusal
 		}
 	}
+	validation = pageWriteSyncWarnings(validation, lint.warnings...)
 	force := page.Force != nil && *page.Force
 	if !request.Validate && force {
 		validation = pageWriteSyncWarnings(validation, PageWriteForceValidateAdvisory)
 	}
+	if base.degraded {
+		validation = pageWriteSyncWarnings(validation, "Mobile apply-oracle base for '"+page.SchemaName+"' could not be resolved; the body was validated against "+
+			"a permissive seeded base, so a template-owned-array error may not have been caught. Re-run when "+
+			"the environment/credentials are available to validate against the real base.")
+	}
 	update := &PageUpdateRequest{SchemaName: page.SchemaName, Body: page.Body, Resources: page.Resources,
 		OptionalProperties: page.OptionalProperties, EnvironmentName: request.EnvironmentName, Force: force,
-		Validate: request.Validate, ExpectedChecksum: page.Checksum}
+		Validate: request.Validate, ExpectedChecksum: page.Checksum, stored: b.stored}
 	metaPath, refresh, baselineWarning := c.ArmPageBaseline(update, request.OutputDirectory)
-	validation = pageWriteSyncWarnings(validation, baselineWarning)
 	response := c.UpdatePage(ctx, update)
+	validation = pageWriteSyncWarnings(validation, pageWriteForOutcome(baselineWarning, update, response.Success))
+	validation = pageWriteSyncWarnings(validation, response.Warnings...)
+	validation = b.withStoredKeyWarning(page, validation)
 	if !response.Success {
 		return PageSyncPageResult{SchemaName: page.SchemaName, Validation: validation, Error: response.Error,
 			Conflict: response.Conflict, ConflictDetails: response.ConflictDetails}
 	}
-	validation = pageWriteSyncWarnings(validation, response.Warnings...)
+	b.stored.forget(update.keyTarget())
 	if request.Verify {
 		return c.syncVerify(ctx, request, page, response, validation, syncSavedBody(update, page))
 	}
 	if refresh || update.conditionalApplied {
 		validation = pageWriteSyncWarnings(validation, pageWriteRefreshOrDrop(metaPath, update, &response))
-	}
-	if request.Validate {
-		validation = pageWriteSyncWarnings(validation, PageWriteValidationGapWarning)
 	}
 	return PageSyncPageResult{SchemaName: page.SchemaName, Success: true, BodyLength: response.BodyLength, Validation: validation,
 		ResourcesRegistered: response.ResourcesRegistered,
@@ -226,9 +307,7 @@ func (c *Client) syncVerify(ctx context.Context, request PageSyncRequest, page P
 	}
 	bodyFile, warning := c.syncPublishReadBack(page.SchemaName, request, read)
 	validation = pageWriteSyncWarnings(validation, warning)
-	if request.Validate {
-		validation = pageWriteSyncWarnings(validation, PageWriteValidationGapWarning)
-	}
+	validation = pageWriteSyncWarnings(validation, read.Warnings...)
 	return PageSyncPageResult{SchemaName: page.SchemaName, Success: true, BodyLength: response.BodyLength, Validation: validation,
 		ResourcesRegistered: response.ResourcesRegistered, Page: read.fullPage, VerifiedBodyFile: bodyFile,
 		Digest: BuildPageWriteDigest(savedBody, false, request.Validate, nil, response.NewChecksum)}

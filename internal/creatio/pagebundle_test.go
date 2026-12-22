@@ -1,6 +1,7 @@
 package creatio
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,7 +27,7 @@ func TestViewConfigDiffAppliesInsertMergeMoveRemoveAcrossLayers(t *testing.T) {
 		{"operation":"merge","name":"Title","values":{"caption":"B"}},
 		{"operation":"move","name":"Title","parentName":"Side","propertyName":"items","index":0},
 		{"operation":"remove","name":"Gone"}]`)
-	result := newJSONDiffApplier(false).applyDiff(newArray(), []*jnode{base, layer}, nil)
+	result := newJSONDiffApplier().applyDiff(newArray(), []*jnode{base, layer}, nil)
 	got := string(result.newtonsoftJSON())
 	want := `[{"type":"crt.FlexContainer","items":[],"name":"Main"},{"type":"crt.FlexContainer","items":[{"type":"crt.Label","caption":"B","name":"Title"}],"name":"Side"}]`
 	if got != want {
@@ -52,7 +53,7 @@ func TestPathDiffMergesViewModelConfigByPath(t *testing.T) {
 	source := mustJNode(t, `{"attributes":{"Name":{"modelConfig":{"path":"PDS.Name"}}}}`)
 	diff := mustJNode(t, `[{"operation":"merge","path":["attributes"],"values":{"Phone":{"modelConfig":{"path":"PDS.Phone"}}}},
 		{"operation":"merge","path":["attributes","Name"],"values":{"modelConfig":{"path":"PDS.Title"}}}]`)
-	got := string(newJSONDiffApplier(true).apply(source, diff, nil).newtonsoftJSON())
+	got := string(applyPathDiff(&pageCheckDiffer{paths: true}, source, diff).newtonsoftJSON())
 	want := `{"attributes":{"Name":{"modelConfig":{"path":"PDS.Title"}},"Phone":{"modelConfig":{"path":"PDS.Phone"}}}}`
 	if got != want {
 		t.Fatalf("config = %s, want %s", got, want)
@@ -66,8 +67,15 @@ func TestSTJSerializationEscapesLikeSystemTextJSON(t *testing.T) {
 	if got != want {
 		t.Fatalf("stj =\n%s\nwant\n%s", got, want)
 	}
-	if dotnetDouble(2) != "2.0" || dotnetDouble(1e-7) != "1E-07" || dotnetDouble(0.0001) != "0.0001" {
-		t.Fatalf("double formatting: %s %s %s", dotnetDouble(2), dotnetDouble(1e-7), dotnetDouble(0.0001))
+	for value, want := range map[float64]string{2: "2.0", 0.0001: "0.0001", 0.00001: "1E-05", 1e-7: "1E-07", 1e15: "1000000000000000.0",
+		1.5e16: "15000000000000000.0", 1e17: "1E+17", -123456789012345678: "-1.2345678901234568E+17", math.Inf(1): "Infinity"} {
+		if got := dotnetDouble(value); got != want {
+			t.Errorf("%v is written %s, want %s", value, got, want)
+		}
+	}
+	numbers, err := parseJNode([]byte(`[-0,-0.0,1e400]`))
+	if err != nil || string(numbers.newtonsoftJSON()) != `[0,-0.0,"Infinity"]` {
+		t.Errorf("numbers %s, %v", numbers.newtonsoftJSON(), err)
 	}
 }
 

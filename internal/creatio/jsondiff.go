@@ -11,12 +11,11 @@ import (
 // source so the merged bundle matches clio's; refactoring them would make that unverifiable.
 
 const (
-	loopDependencyMessage        = "Cyclic dependency exists for object \"%s\". The parentName parameter cannot be equal to name"
-	requiredParameterMessage     = "Required parameter \"%s\" not found in object"
-	notContainerInsertMessage    = "Item \"%s\" is not a container for other items"
-	nullReferenceMessage         = "Object reference not set to an instance of an object."
-	invalidJArrayKeyMessage      = "Accessed JArray values with invalid key value: \"%s\". Int32 array index expected."
-	nullPropertyNameArgumentText = "Value cannot be null. (Parameter 'propertyName')"
+	loopDependencyMessage     = "Cyclic dependency exists for object \"%s\". The parentName parameter cannot be equal to name"
+	requiredParameterMessage  = "Required parameter \"%s\" not found in object"
+	notContainerInsertMessage = "Item \"%s\" is not a container for other items"
+	nullReferenceMessage      = "Object reference not set to an instance of an object."
+	invalidJArrayKeyMessage   = "Accessed JArray values with invalid key value: \"%s\". Int32 array index expected."
 )
 
 // applierFault aborts a merge. diff marks clio's JsonDiffApplierException; other faults stand for the
@@ -36,7 +35,6 @@ type itemInfo struct {
 	item         *jnode
 	parentName   *string
 	propertyName string
-	parentPath   []any
 }
 
 type aliasInfo struct {
@@ -52,7 +50,6 @@ type iterationConfig struct {
 	propertyName         string
 	parent               *jnode
 	childIterationResult bool
-	parentPath           []any
 }
 
 type applierOptions struct {
@@ -63,10 +60,9 @@ type applierOptions struct {
 	rejectUnresolvedParents bool
 }
 
-// jsonDiffApplier applies Creatio view-config diffs; pathMode switches it to the path applier used for
-// view-model and model configs (items keyed by "_id", optional path addressing, deep merge).
+// jsonDiffApplier applies Creatio view-config diffs. View-model and model configs address their targets by
+// path: pageCheckDiffer applies those.
 type jsonDiffApplier struct {
-	pathMode     bool
 	memoryStore  map[string]*itemInfo
 	source       *jnode
 	rootWrapper  *jnode
@@ -75,15 +71,8 @@ type jsonDiffApplier struct {
 	aliasesIsSet bool
 }
 
-func newJSONDiffApplier(pathMode bool) *jsonDiffApplier {
-	return &jsonDiffApplier{pathMode: pathMode, memoryStore: map[string]*itemInfo{}}
-}
-
-func (a *jsonDiffApplier) aliasName() string {
-	if a.pathMode {
-		return "_id"
-	}
-	return "name"
+func newJSONDiffApplier() *jsonDiffApplier {
+	return &jsonDiffApplier{memoryStore: map[string]*itemInfo{}}
 }
 
 func (a *jsonDiffApplier) apply(source, operations *jnode, options *applierOptions) *jnode {
@@ -172,9 +161,6 @@ func sameText(left, right *string) bool {
 // ----- tree traversal -----
 
 func (a *jsonDiffApplier) iterateChildItems(config *jnode, iterator func(*iterationConfig) bool) bool {
-	if a.pathMode {
-		return a.walkWithPath(config, iterator, []any{})
-	}
 	result := true
 	if !config.isObject() {
 		return result
@@ -211,55 +197,6 @@ func (a *jsonDiffApplier) iterateChildItems(config *jnode, iterator func(*iterat
 	return result
 }
 
-func (a *jsonDiffApplier) walkWithPath(config *jnode, iterator func(*iterationConfig) bool, parentPath []any) bool {
-	result := true
-	if !config.isObject() {
-		return result
-	}
-	for _, key := range append([]string{}, config.keys...) {
-		property := config.props[key]
-		if property == nil {
-			continue
-		}
-		if property.kind == jkArray || property.kind == jkObject {
-			isParentArray := property.kind == jkArray
-			items := []*jnode{property}
-			if isParentArray {
-				items = property.items
-			}
-			parentPath = append(parentPath, key)
-			for index := 0; index < len(items); index++ {
-				child := items[index]
-				if isParentArray {
-					parentPath = append(parentPath, index)
-				}
-				childResult := a.walkWithPath(child, iterator, append([]any{}, parentPath...))
-				var item *jnode
-				if child.isObject() {
-					item = child
-				}
-				result = iterator(&iterationConfig{item: item, propertyName: key, childIterationResult: childResult,
-					parentPath: append([]any{}, parentPath...), parent: config}) && childResult
-				if isParentArray && result {
-					parentPath = parentPath[:len(parentPath)-1]
-				}
-				if !result {
-					break
-				}
-			}
-			if result {
-				parentPath = parentPath[:len(parentPath)-1]
-			}
-		}
-		if !result {
-			break
-		}
-	}
-	return result
-}
-
-// ----- item lookup -----
-
 func (a *jsonDiffApplier) findItemInfo(name *string, parent *jnode) *itemInfo {
 	if name == nil || *name == "" {
 		return nil
@@ -275,16 +212,16 @@ func (a *jsonDiffApplier) findItemInfo(name *string, parent *jnode) *itemInfo {
 	a.iterateChildItems(parent, func(config *iterationConfig) bool {
 		var itemName *string
 		if config.item != nil {
-			itemName = config.item.get(a.aliasName()).stringValue()
+			itemName = config.item.get("name").stringValue()
 		}
 		isAliasFound := aliasTarget != nil && *aliasTarget != "" && sameText(itemName, aliasTarget)
 		isItemFound := sameText(itemName, name) || isAliasFound
 		if !config.childIterationResult || isItemFound {
 			var parentName *string
 			if config.parent.isObject() {
-				parentName = config.parent.get(a.aliasName()).stringValue()
+				parentName = config.parent.get("name").stringValue()
 			}
-			current := &itemInfo{item: config.item, parentName: parentName, parentPath: config.parentPath, propertyName: config.propertyName}
+			current := &itemInfo{item: config.item, parentName: parentName, propertyName: config.propertyName}
 			if itemName != nil {
 				a.memoryStore[*itemName] = current
 			}
@@ -298,16 +235,13 @@ func (a *jsonDiffApplier) findItemInfo(name *string, parent *jnode) *itemInfo {
 }
 
 func (a *jsonDiffApplier) findItemInfoInSourceObject(name *string) *itemInfo {
-	if a.pathMode {
-		return a.findItemInfo(name, a.source)
-	}
 	return a.findItemInfo(name, a.rootWrapper)
 }
 
 func (a *jsonDiffApplier) removeFromCache(item *jnode) {
 	a.iterateChildItems(item, func(config *iterationConfig) bool {
 		if config.item != nil {
-			if childName := config.item.get(a.aliasName()).stringValue(); childName != nil {
+			if childName := config.item.get("name").stringValue(); childName != nil {
 				delete(a.memoryStore, *childName)
 			}
 		}
@@ -316,7 +250,7 @@ func (a *jsonDiffApplier) removeFromCache(item *jnode) {
 	if item == nil {
 		runtimeFault(nullReferenceMessage)
 	}
-	if itemName := item.get(a.aliasName()).stringValue(); itemName != nil {
+	if itemName := item.get("name").stringValue(); itemName != nil {
 		delete(a.memoryStore, *itemName)
 	}
 }
@@ -412,7 +346,7 @@ func (a *jsonDiffApplier) applyUnsuccessfulInserts(unsuccessful []*jnode, previo
 		unsuccessful[index].set("operation", newString("move"))
 		if a.findItemInfoInSourceObject(optionalText(unsuccessful[index], "parentName")) == nil {
 			if a.options != nil && a.options.rejectUnresolvedParents {
-				diffFault("%s", pageWriteParentDiagnostic(textOrEmpty(optionalText(unsuccessful[index], "name")),
+				diffFault("%s", pageParentDiagnostic(optionalText(unsuccessful[index], "name"),
 					textOrEmpty(optionalText(unsuccessful[index], "parentName")), pageWriteTreeNames(a.source)))
 			}
 			unsuccessful = append(unsuccessful[:index], unsuccessful[index+1:]...)
@@ -475,7 +409,7 @@ func (a *jsonDiffApplier) convertMoveToInsert(operation *jnode) *jnode {
 			runtimeFault(nullReferenceMessage)
 		}
 		values := info.item.clone()
-		values.remove(a.aliasName())
+		values.remove("name")
 		result.set("values", values)
 		result.set("operation", newString(""))
 		for _, key := range operation.keys {
@@ -688,52 +622,21 @@ func containsText(values []string, value string) bool {
 
 // ----- insert / set / merge / remove -----
 
-func (a *jsonDiffApplier) findInsertItemInfo(config *jnode) *itemInfo {
-	parentName := optionalText(config, "parentName")
-	info := a.findItemInfoInSourceObject(parentName)
-	if !a.pathMode {
-		return info
-	}
-	path := config.get("path")
-	if info != nil && info.item != nil && path.isArray() {
-		return &itemInfo{item: getByPath(info.item, pathSegments(path), nil)}
-	}
-	if path.isArray() {
-		parts := pathSegments(path)
-		info = &itemInfo{item: getByPath(a.source, parts, nil)}
-		if info.item == nil {
-			var rootName *string
-			if len(parts) > 0 {
-				text := fmt.Sprint(parts[0])
-				rootName = &text
-				parts = parts[1:]
-			}
-			info = a.findItemInfoInSourceObject(rootName)
-			if info != nil && info.item != nil && len(parts) > 0 {
-				info = &itemInfo{item: getByPath(info.item, parts, nil)}
-			}
-		}
-	}
-	return info
-}
-
 func (a *jsonDiffApplier) findInsertItemParent(info *itemInfo, config *jnode) *jnode {
 	if info == nil {
 		return a.source
 	}
-	if a.pathMode {
-		return info.item
+	propertyName := optionalText(config, "propertyName")
+	if propertyName == nil {
+		return nil
 	}
-	return indexByName(info.item, optionalText(config, "propertyName"))
+	return indexByName(info.item, propertyName)
 }
 
-// indexByName mirrors JToken[string]: a missing key is null, a null key or a non-object token throws.
+// indexByName mirrors JToken[string]: a missing key is null, a token that is not an object throws.
 func indexByName(item *jnode, key *string) *jnode {
 	if item == nil {
 		runtimeFault(nullReferenceMessage)
-	}
-	if key == nil {
-		runtimeFault(nullPropertyNameArgumentText)
 	}
 	if item.kind == jkArray {
 		runtimeFault(fmt.Sprintf(invalidJArrayKeyMessage, *key))
@@ -750,7 +653,7 @@ func (a *jsonDiffApplier) insert(config *jnode) bool {
 	if nameTo := textOrEmpty(optionalText(config, "nameTo")); nameTo != "" {
 		parentName = &nameTo
 	}
-	info := a.findInsertItemInfo(config)
+	info := a.findItemInfoInSourceObject(optionalText(config, "parentName"))
 	parentExists := !(info == nil && textOrEmpty(optionalText(config, "parentName")) != "")
 	item := newObject()
 	if values := config.get("values"); values != nil && values.kind != jkNull {
@@ -759,7 +662,7 @@ func (a *jsonDiffApplier) insert(config *jnode) bool {
 	a.saveAlias(config)
 	parent := a.findInsertItemParent(info, config)
 	if name != nil && *name != "" && item.isObject() {
-		item.set(a.aliasName(), newString(*name))
+		item.set("name", newString(*name))
 	}
 	switch {
 	case parent.isArray():
@@ -773,9 +676,6 @@ func (a *jsonDiffApplier) insert(config *jnode) bool {
 		propertyName := optionalText(config, "propertyName")
 		if info.item == nil {
 			runtimeFault(nullReferenceMessage)
-		}
-		if propertyName == nil {
-			runtimeFault(nullPropertyNameArgumentText)
 		}
 		if !info.item.isObject() {
 			runtimeFault(fmt.Sprintf(invalidJArrayKeyMessage, *propertyName))
@@ -817,69 +717,18 @@ func (a *jsonDiffApplier) setOperation(config *jnode) bool {
 	}
 	if a.options != nil && a.options.rejectUnresolvedParents && textOrEmpty(parentName) != "" &&
 		a.findItemInfoInSourceObject(parentName) == nil {
-		diffFault("%s", pageWriteParentDiagnostic(textOrEmpty(optionalText(config, "name")), *parentName, pageWriteTreeNames(a.source)))
+		diffFault("%s", pageParentDiagnostic(optionalText(config, "name"), *parentName, pageWriteTreeNames(a.source)))
 	}
 	a.insert(config)
 	return parentExists
 }
 
-func (a *jsonDiffApplier) findMergeOrRemoveItemInfo(config *jnode) *itemInfo {
-	info := a.findItemInfoInSourceObject(optionalText(config, "name"))
-	if !a.pathMode {
-		return info
-	}
-	path := config.get("path")
-	if (info == nil || info.item == nil) && path.isArray() {
-		parts := pathSegments(path)
-		var fallback *jnode
-		if len(parts) == 0 {
-			fallback = a.source
-		}
-		info = &itemInfo{item: getByPath(a.source, parts, fallback)}
-		if info.item == nil {
-			var parentName *string
-			if len(parts) > 0 {
-				text := fmt.Sprint(parts[0])
-				parentName = &text
-				parts = parts[1:]
-			}
-			info = a.findItemInfoInSourceObject(parentName)
-			if info != nil && info.item != nil && len(parts) > 0 {
-				info = &itemInfo{item: getByPath(info.item, parts, nil)}
-			}
-		}
-	}
-	return info
-}
-
 func (a *jsonDiffApplier) merge(config *jnode) bool {
-	info := a.findMergeOrRemoveItemInfo(config)
+	info := a.findItemInfoInSourceObject(optionalText(config, "name"))
 	if info == nil {
 		return false
 	}
 	name := optionalText(config, "name")
-	if a.pathMode {
-		configValues := config.get("values")
-		if configValues != nil && !configValues.isObject() {
-			runtimeFault("Unable to cast object of type 'Newtonsoft.Json.Linq.JValue' to type 'Newtonsoft.Json.Linq.JObject'.")
-		}
-		values := newObject()
-		for _, property := range a.excludeAliasProperties(name, configValues) {
-			values.set(property, configValues.get(property).clone())
-		}
-		target := info.item
-		if target == nil {
-			runtimeFault(nullReferenceMessage)
-		}
-		if !target.isObject() {
-			runtimeFault("Unable to cast object of type 'Newtonsoft.Json.Linq.JArray' to type 'Newtonsoft.Json.Linq.JObject'.")
-		}
-		merged := deepMergeReplaceArrays(target, values)
-		for _, key := range merged.keys {
-			target.set(key, merged.props[key])
-		}
-		return true
-	}
 	values := config.get("values")
 	if !values.isObject() {
 		return true
@@ -906,43 +755,9 @@ func (a *jsonDiffApplier) merge(config *jnode) bool {
 	return true
 }
 
-func deepMergeReplaceArrays(target, source *jnode) *jnode {
-	result := target.clone()
-	for _, key := range source.keys {
-		incoming := source.props[key]
-		if existing := result.get(key); existing.isObject() && incoming.isObject() {
-			result.set(key, deepMergeReplaceArrays(existing, incoming))
-		} else {
-			result.set(key, incoming.clone())
-		}
-	}
-	return result
-}
-
-func (a *jsonDiffApplier) findRemoveParentItemInfo(parentName *string, info *itemInfo) *itemInfo {
-	parent := a.findItemInfoInSourceObject(parentName)
-	if !a.pathMode {
-		return parent
-	}
-	if parent == nil && info != nil && info.parentPath != nil {
-		path := append([]any{}, info.parentPath...)
-		if len(path) > 0 {
-			path = path[:len(path)-1]
-		}
-		if len(path) > 0 {
-			path = path[:len(path)-1]
-		}
-		if len(path) == 0 {
-			return nil
-		}
-		parent = &itemInfo{item: getByPath(a.source, path, nil)}
-	}
-	return parent
-}
-
 // removeOperation returns clio's remove result object, or nil when the item is not found.
 func (a *jsonDiffApplier) removeOperation(config *jnode) *jnode {
-	info := a.findMergeOrRemoveItemInfo(config)
+	info := a.findItemInfoInSourceObject(optionalText(config, "name"))
 	if info == nil {
 		return nil
 	}
@@ -957,7 +772,7 @@ func (a *jsonDiffApplier) removeOperation(config *jnode) *jnode {
 	}
 	removed := info.item
 	parentName := info.parentName
-	parentInfo := a.findRemoveParentItemInfo(parentName, info)
+	parentInfo := a.findItemInfoInSourceObject(parentName)
 	items := a.source
 	if parentInfo != nil {
 		key := info.propertyName
@@ -1000,11 +815,9 @@ func (a *jsonDiffApplier) checkOperation(operation *jnode) {
 		diffFault(loopDependencyMessage, *name)
 	}
 	checkRequiredParameters(operation, []string{"operation"})
-	if !a.pathMode {
-		required := map[string][]string{"set": {"name", "values"}, "merge": {"name", "values"}, "move": {"name"}, "remove": {"name"}}
-		if kind := optionalText(operation, "operation"); kind != nil {
-			checkRequiredParameters(operation, required[*kind])
-		}
+	required := map[string][]string{"set": {"name", "values"}, "merge": {"name", "values"}, "move": {"name"}, "remove": {"name"}}
+	if kind := optionalText(operation, "operation"); kind != nil {
+		checkRequiredParameters(operation, required[*kind])
 	}
 }
 
@@ -1014,35 +827,4 @@ func checkRequiredParameters(operation *jnode, required []string) {
 			diffFault(requiredParameterMessage, parameter)
 		}
 	}
-}
-
-func pathSegments(path *jnode) []any {
-	parts := make([]any, 0, len(path.items))
-	for _, segment := range path.items {
-		parts = append(parts, textOrEmpty(segment.stringValue()))
-	}
-	return parts
-}
-
-func getByPath(root *jnode, path []any, fallback *jnode) *jnode {
-	if len(path) == 0 {
-		return fallback
-	}
-	current := root
-	for _, key := range path {
-		text := fmt.Sprint(key)
-		switch {
-		case current.isObject() && current.get(text) != nil:
-			current = current.get(text)
-		case current.isArray():
-			index, err := strconv.Atoi(text)
-			if err != nil || index < 0 || index >= len(current.items) {
-				return fallback
-			}
-			current = current.items[index]
-		default:
-			return fallback
-		}
-	}
-	return current
 }

@@ -2,6 +2,7 @@ package creatio
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -31,13 +32,9 @@ func parsePageBody(body string) (parsedPageBody, error) {
 	}
 	parsed := emptyParsedPageBody()
 	if strings.HasPrefix(strings.TrimLeft(body, " \t\r\n"), "{") {
-		mobile, err := parseJNode([]byte(body))
-		if err != nil || !mobile.isObject() {
-			message := "the body is not a JSON object"
-			if err != nil {
-				message = err.Error()
-			}
-			return parsedPageBody{}, fmt.Errorf("Failed to parse mobile page body as JSON: %s", message)
+		mobile, err := pageParseObject(body)
+		if err != nil {
+			return parsedPageBody{}, fmt.Errorf("Failed to parse mobile page body as JSON: %s", err.Error())
 		}
 		parsed.viewConfigDiff = arrayOrEmpty(mobile.get("viewConfigDiff"))
 		parsed.viewModelConfigDiff = arrayOrEmpty(mobile.get("viewModelConfigDiff"))
@@ -103,24 +100,35 @@ type pageBundlePart struct {
 	parsed parsedPageBody
 }
 
-// buildPageBundle merges the hierarchy (HEAD first) into clio's bundle.json view: the view config through the
-// view-config diff applier, the view-model and model configs through the path applier, plus resources,
-// parameters and optional properties. A merge the platform would reject panics with an applierFault.
-func buildPageBundle(parts []pageBundlePart) *jnode {
-	current := parts[0]
-	mergeOrder := make([]pageBundlePart, 0, len(parts))
-	for index := len(parts) - 1; index >= 0; index-- {
-		mergeOrder = append(mergeOrder, parts[index])
-	}
+// pageMergeOrder is the hierarchy from the root to HEAD, the order its diffs apply in.
+func pageMergeOrder(parts []pageBundlePart) []pageBundlePart {
+	order := slices.Clone(parts)
+	slices.Reverse(order)
+	return order
+}
+
+// buildPageConfigs merges the three configs of the hierarchy: the view config through the view-config diff
+// applier, the view-model and model configs through the path applier. A merge the platform would reject panics
+// with an applierFault.
+func buildPageConfigs(mergeOrder []pageBundlePart) (viewConfig, viewModelConfig, modelConfig *jnode) {
 	diffs := make([]*jnode, 0, len(mergeOrder))
 	options := make([]*applierOptions, 0, len(mergeOrder))
 	for _, part := range mergeOrder {
 		diffs = append(diffs, arrayOrEmpty(part.parsed.viewConfigDiff))
 		options = append(options, &applierOptions{applyMoveIfIndirectParentMoved: part.schema.SchemaVersion >= 1})
 	}
-	viewConfig := expectKind(newJSONDiffApplier(false).applyDiff(newArray(), diffs, options), jkArray, "view config")
-	viewModelConfig := buildPageConfig(mergeOrder, func(p parsedPageBody) (*jnode, *jnode) { return p.viewModelConfig, p.viewModelConfigDiff })
-	modelConfig := buildPageConfig(mergeOrder, func(p parsedPageBody) (*jnode, *jnode) { return p.modelConfig, p.modelConfigDiff })
+	viewConfig = expectKind(newJSONDiffApplier().applyDiff(newArray(), diffs, options), jkArray, "view config")
+	viewModelConfig = buildPageConfig(mergeOrder, func(p parsedPageBody) (*jnode, *jnode) { return p.viewModelConfig, p.viewModelConfigDiff })
+	modelConfig = buildPageConfig(mergeOrder, func(p parsedPageBody) (*jnode, *jnode) { return p.modelConfig, p.modelConfigDiff })
+	return viewConfig, viewModelConfig, modelConfig
+}
+
+// buildPageBundle merges the hierarchy (HEAD first) into clio's bundle.json view: the merged configs plus
+// resources, parameters and optional properties.
+func buildPageBundle(parts []pageBundlePart) *jnode {
+	current := parts[0]
+	mergeOrder := pageMergeOrder(parts)
+	viewConfig, viewModelConfig, modelConfig := buildPageConfigs(mergeOrder)
 	return toJNode(orderedFields{
 		{"name", current.schema.Name},
 		{"viewConfig", viewConfig},
@@ -159,12 +167,12 @@ func tokenTypeName(n *jnode) string {
 // instance per chain, so aliases carry across layers), a layer without them deep-merges its plain config.
 func buildPageConfig(parts []pageBundlePart, selector func(parsedPageBody) (*jnode, *jnode)) *jnode {
 	result := newObject()
-	applier := newJSONDiffApplier(true)
+	applier := &pageCheckDiffer{paths: true}
 	for _, part := range parts {
 		config, diff := selector(part.parsed)
 		diff = arrayOrEmpty(diff)
 		if len(diff.items) > 0 {
-			result = expectKind(applier.apply(result, diff, nil), jkObject, "config")
+			result = expectKind(applyPathDiff(applier, result, diff), jkObject, "config")
 			continue
 		}
 		merged := result.clone()
@@ -172,6 +180,19 @@ func buildPageConfig(parts []pageBundlePart, selector func(parsedPageBody) (*jno
 			newtonsoftMerge(merged, config)
 		}
 		result = merged
+	}
+	return result
+}
+
+// applyPathDiff applies one view-model or model diff; what the runtime rejects panics as an applierFault.
+func applyPathDiff(applier *pageCheckDiffer, source, diff *jnode) *jnode {
+	var result *jnode
+	var rejected error
+	if err := pageRuleGuard(func() { result, rejected = applier.apply(source, diff, nil) }); err != nil {
+		runtimeFault(err.Error())
+	}
+	if rejected != nil {
+		diffFault("%s", rejected.Error())
 	}
 	return result
 }

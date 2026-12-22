@@ -31,7 +31,7 @@ unreachable `dummy` environment) 109 of 114 match - the other five are the known
   (email, openEditPage, approval, subProcess, preconfiguredPage, formula, scriptTask, fileProcessing, ...)
   follow the 142 declarations by construction, unmeasured. The 18,000-byte summary edge and the Unicode
   tables of the MCP result encoder (unassigned code points) are not measured on a stand.
-- validate-page: the known-containers check is not run (this server's validate-page is a declared subset).
+- validate-page: the known-containers check is not run (this server's validate-page is a declared subset). *(Closed: [page validation](page-validation-status.md).)*
 - Transport failures read in Go's words, not .NET's.
 
 ## Left

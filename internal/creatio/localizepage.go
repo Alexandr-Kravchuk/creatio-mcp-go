@@ -915,10 +915,10 @@ func localizeDescribeUnknownKeys(schemaName string, schema, localizableStrings *
 		body = *node.tokenString()
 	}
 	bodyKeys := pageWriteBodyResourceKeys(body)
-	bound := pageWriteViewModelPaths(body, false)
+	bound := pageBoundAttributes(body)
 	var boundUnknown []string
 	for _, key := range unknown {
-		if bodyKeys[key] && bound[strings.ToLower(key)] {
+		if bodyKeys[key] && bound.has(key) {
 			boundUnknown = append(boundUnknown, key)
 		}
 	}
