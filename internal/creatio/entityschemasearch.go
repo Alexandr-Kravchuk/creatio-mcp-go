@@ -78,7 +78,7 @@ func (c *Client) queryEntitySchemas(ctx context.Context, input EntitySchemaSearc
 	if uid := strings.TrimSpace(input.UID); uid != "" {
 		add(comparisonFilter("UId", uid, 0, 3))
 	}
-	rows, err := c.selectRows(ctx, buildSelectQuery("SysSchema", map[string]string{
+	rows, err := c.schemaSelectRows(ctx, buildSelectQuery("SysSchema", map[string]string{
 		"Name": "Name", "UId": "UId", "PackageName": "SysPackage.Name",
 		"PackageMaintainer": "SysPackage.Maintainer", "ParentSchemaName": "[SysSchema:Id:Parent].Name",
 	}, filters, entitySchemaSearchRowCount))

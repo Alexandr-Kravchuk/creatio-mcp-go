@@ -204,7 +204,7 @@ func TestMergedColumnPropertiesMarksUnresolvedLookupAndMissingColumn(t *testing.
 
 func TestPackageColumnPropertiesReadsDesignLayer(t *testing.T) {
 	client, seen := newGroupAServer(t, map[string]groupARoute{
-		"SelectQuery:SysPackage": groupAFixed(`{"success":true,"rows":[{"UId":"p1","Name":"CrtBase"}]}`),
+		"SelectQuery:SysPackage": groupAFixed(`{"success":true,"rows":[{"UId":"11111111-1111-1111-1111-111111111111","Name":"CrtBase"}]}`),
 		"ServiceModel/EntitySchemaDesignerService.svc/GetSchemaDesignItem": groupAFixed(`{"success":true,"schema":{"name":"Contact","package":{"name":"CrtBase"},
 			"columns":[],"inheritedColumns":[{"name":"Name","caption":[{"cultureName":"en-US","value":"Full name"}],"type":28,
 			"requirementType":1,"indexed":true,"isValueCloneable":true}]}}`),
@@ -214,7 +214,7 @@ func TestPackageColumnPropertiesReadsDesignLayer(t *testing.T) {
 		t.Fatalf("package column = %#v, err = %v", result, err)
 	}
 	request := seen["ServiceModel/EntitySchemaDesignerService.svc/GetSchemaDesignItem"][0]
-	if request["packageUId"] != "p1" || request["useFullHierarchy"] != false {
+	if request["packageUId"] != "11111111-1111-1111-1111-111111111111" || request["useFullHierarchy"] != false {
 		t.Fatalf("design request = %#v", request)
 	}
 	missing, _ := newGroupAServer(t, map[string]groupARoute{"SelectQuery:SysPackage": groupAFixed(`{"success":true,"rows":[]}`)})

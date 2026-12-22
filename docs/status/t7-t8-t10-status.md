@@ -8,6 +8,7 @@
 - T8 `create-sql-schema`, `update-sql-schema`, `install-sql-schema`: native SQL script designer payloads, database engine detection/explicit override, installation phase (default 1), unique schema name resolution, save verification after an unanswerable create, and `InstallSqlScripts` by schema UId.
 - T8 `delete-schema`: workspace ownership/ambiguity checks or explicit remote mode, platform `GetWorkspaceItems` metadata carried to `Delete`, requires positive rowsAffected before reporting success.
 - T8 `export-schema`, `import-schema`: minimum ClioGate 2.0.0.46 guard, verbatim authoritative payload bundles, descriptor identity consistency, projection files, no overwrite, explicit destination confinement, create/replace/new-layer planning, dry-run, identity mismatch and new-layer refusal.
+  Payloads with raw line breaks and the files of a bundle: [entity-schema-package-reads.md](entity-schema-package-reads.md).
 - T7 `delete-app`: resolve application name/code or accept GUID, pass the scalar JSON application ID to AppInstallerService.UninstallApp.
 
 All nine registrations use clio annotations, environment resolution, structured envelopes, and executor gating. No stubs were registered.
@@ -98,9 +99,8 @@ the stock `Custom` package the same way; those scenarios currently skip until th
 
 Differences from clio (T8 second round):
 
-- `sync-schemas` `seed-data` (standalone or inline seed-rows) is not run: it needs
-  `create-data-binding-db` (T11). The operation fails with "seed-data is not supported by this server
-  yet" and the batch stops there, with clio's resume plan.
+- `sync-schemas` `seed-data` was not run until 2026-12-22; it now goes through `create-data-binding-db`, see
+  [entity-schema-package-reads.md](entity-schema-package-reads.md).
 - Culture names are validated by shape plus a list of ISO 639 language subtags; .NET also rejects a
   well-formed tag it has no data for (for example an unknown region).
 - Localization objects lose their key order in Go's argument map: cultures are read with en-US first,

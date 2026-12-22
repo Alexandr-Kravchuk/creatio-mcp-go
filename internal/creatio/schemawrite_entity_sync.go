@@ -437,7 +437,7 @@ func (c *Client) schemaWriteSyncRunOperation(ctx context.Context, args SchemaSyn
 		return true
 	}
 	stage(fmt.Sprintf("%d/%d: seed-data %s", index+1, total, operation.SchemaName))
-	seed := schemaWriteSyncClassify(c.schemaWriteSyncSeed(seedOperation, state), index)
+	seed := schemaWriteSyncClassify(c.schemaWriteSyncSeed(ctx, args, seedOperation, state), index)
 	state.results = append(state.results, seed)
 	if seed.Success {
 		return true
@@ -516,7 +516,7 @@ func (c *Client) schemaWriteSyncExecute(ctx context.Context, args SchemaSyncArgs
 	case schemaWriteSyncUpdate:
 		return c.schemaWriteSyncUpdateEntity(ctx, args, operation, state)
 	case schemaWriteSyncSeed:
-		return c.schemaWriteSyncSeed(operation, state)
+		return c.schemaWriteSyncSeed(ctx, args, operation, state)
 	}
 	var text string
 	if strings.TrimSpace(operation.Type) == "" {
@@ -531,17 +531,28 @@ func (c *Client) schemaWriteSyncExecute(ctx context.Context, args SchemaSyncArgs
 	return SchemaSyncOperationResult{Type: schemaWriteSyncReportedType(operation), SchemaName: schemaWriteSyncName(operation.SchemaName), Error: &text}
 }
 
-// schemaWriteSyncSeed reports the seed-data step this server does not run yet: clio applies it with
-// create-data-binding-db, which is ported with the data tools (T11).
-func (c *Client) schemaWriteSyncSeed(operation SchemaSyncOperation, state *schemaWriteSyncState) SchemaSyncOperationResult {
+// schemaWriteSyncSeed is ExecuteSeedData: the rows go to create-data-binding-db, which creates or reuses the
+// package binding and reports one line per row. The insert is never repeated after a lost answer: a second one
+// could apply the rows twice, so a failure ends the batch and the resume plan carries the operation.
+func (c *Client) schemaWriteSyncSeed(ctx context.Context, args SchemaSyncArgs, operation SchemaSyncOperation, state *schemaWriteSyncState) SchemaSyncOperationResult {
 	if c == nil {
 		text := schemaWriteEntRedact(state.envFailure)
 		return SchemaSyncOperationResult{Type: schemaWriteSyncSeed, SchemaName: schemaWriteSyncName(operation.SchemaName), Status: schemaWriteSyncFailed,
 			Error: &text, Messages: schemaWriteSyncMessages(nil)}
 	}
-	text := "seed-data failed with exit code 1: seed-data is not supported by this server yet; it needs create-data-binding-db, which is not ported."
-	return SchemaSyncOperationResult{Type: schemaWriteSyncSeed, SchemaName: schemaWriteSyncName(operation.SchemaName), Status: schemaWriteSyncFailed,
-		Error: &text, Messages: schemaWriteSyncMessages([]LogMessage{{MessageType: "Error", Value: "seed-data is not supported by this server yet; it needs create-data-binding-db, which is not ported."}})}
+	// clio's row type has the one member; anything else a caller puts next to it is not sent.
+	rows := make([]map[string]any, 0, len(operation.SeedRows))
+	for _, row := range operation.SeedRows {
+		object, _ := row.(map[string]any)
+		rows = append(rows, map[string]any{"values": object["values"]})
+	}
+	encoded, err := json.Marshal(rows)
+	if err != nil {
+		return schemaWriteSyncDeterministic(schemaWriteSyncSeed, operation.SchemaName, err)
+	}
+	result := c.CreateDataBindingDb(ctx, DataWriteBindingDbRequest{PackageName: args.PackageName, SchemaName: operation.SchemaName, RowsJSON: string(encoded)})
+	return schemaWriteSyncFinalize(schemaWriteSyncSeed, operation.SchemaName,
+		schemaWriteSyncExecution{exitCode: result.ExitCode, messages: result.Messages, attempts: 1}, "")
 }
 
 // schemaWriteSyncExecution is clio's OperationExecution.

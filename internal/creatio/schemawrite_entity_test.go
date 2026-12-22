@@ -515,8 +515,12 @@ func TestLoadSchemaNamesTheMissingDependency(t *testing.T) {
 	}
 }
 
-func TestSchemaSyncConvergesAndStopsAtUnsupportedSeed(t *testing.T) {
+func TestSchemaSyncConvergesAndStopsAtAFailedSeed(t *testing.T) {
 	fake, client := newSchemaWriteEntFake(t)
+	fake.override["Select:UsrParityThing"] = func(w http.ResponseWriter, _ []byte) bool {
+		io.WriteString(w, `{"success":false,"errorInfo":{"message":"Table is locked"}}`)
+		return true
+	}
 	args, err := ParseSchemaSyncArgs(map[string]any{"package-name": "UsrParityPkg", "operations": []any{
 		map[string]any{"type": "create-entity", "schema-name": "UsrParityThing", "title-localizations": map[string]any{"en-US": "Thing"},
 			"columns": []any{map[string]any{"name": "UsrCode", "type": "Text"}}},

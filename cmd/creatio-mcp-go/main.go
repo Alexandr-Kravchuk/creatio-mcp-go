@@ -137,7 +137,7 @@ func newMCPServerWithHiddenTools(envs *environments, hostTools hiddenToolService
 		case "clio-run", "clio-run-destructive":
 			// One executor under two names, as in clio: both run any tool (write_safety.go).
 			server.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-				input, err := clioRunInput(req.Params.Arguments)
+				input, err := clioRunInput(req.Params.Name, req.Params.Arguments)
 				if err != nil {
 					return toolError(err), nil
 				}
@@ -221,11 +221,21 @@ func listAppsEnvironment(args map[string]any, wrapped bool) (string, error) {
 }
 
 // clioRunInput reads clio-run's {"command", "args"}, also in the wrapped shape
-// {"args": {"command", "args"}} that clio's description promises.
-func clioRunInput(raw json.RawMessage) (clioRunArgs, error) {
+// {"args": {"command", "args"}} that clio's description promises. A value of the wrong kind is refused with
+// clio's text, which names the executor that was called. Args stays nil when the call sent none: clio tells
+// that apart from an empty object (missingArgsError).
+func clioRunInput(executor string, raw json.RawMessage) (clioRunArgs, error) {
 	args, err := decodeCallArgs(raw)
 	if err != nil {
 		return clioRunArgs{}, err
+	}
+	if _, err := optionalStringArg(args, executor, "command"); err != nil {
+		return clioRunArgs{}, err
+	}
+	if value, sent := args["args"]; sent {
+		if _, err := unwrapArgs(executor, map[string]any{"args": value}); err != nil {
+			return clioRunArgs{}, err
+		}
 	}
 	if inner, ok := args["args"].(map[string]any); ok && len(args) == 1 {
 		if _, wrapped := inner["command"]; wrapped {
@@ -414,28 +424,7 @@ func invokeHiddenTool(ctx context.Context, envs *environments, hostTools hiddenT
 		}
 		return toFileResult(response), nil
 	case "get-entity-schema-properties":
-		var input struct {
-			SchemaName   string `json:"schema-name"`
-			PackageName  string `json:"package-name,omitempty"`
-			RequiredOnly bool   `json:"required-only,omitempty"`
-		}
-		if err := decodeStrictArgs(withoutEnvironmentArgs(args, scopeName), &input); err != nil {
-			return nil, fmt.Errorf("decode get-entity-schema-properties arguments: %w", err)
-		}
-		if strings.TrimSpace(input.PackageName) != "" {
-			return nil, errors.New("package-name reads are not implemented; this probe supports only the merged runtime schema view")
-		}
-		client, err := envs.target(name, args, scopeName)
-		if err != nil {
-			return nil, errors.New(redacted(err))
-		}
-		result, err := client.GetEntitySchemaProperties(ctx, creatio.EntitySchemaPropertiesRequest{
-			SchemaName: input.SchemaName, RequiredOnly: input.RequiredOnly,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return structuredToolResult(result), nil
+		return entitySchemaPropertiesAnswer(ctx, envs, args)
 	case "start-creatio":
 		var input struct {
 			EnvironmentName string `json:"environmentName"`
@@ -565,12 +554,13 @@ var hiddenToolContracts = map[string]map[string]any{
 	},
 	"get-entity-schema-properties": {
 		"name":        "get-entity-schema-properties",
-		"description": "Read the merged runtime entity-schema metadata from Creatio. This prototype does not implement package-scoped designer reads; target is the target Creatio environment.",
+		"description": "Read the properties and columns of an entity schema: merged across all packages, or of one package layer when package-name is supplied.",
 		"inputSchema": map[string]any{
 			"type":     "object",
 			"required": []string{"schema-name"},
 			"properties": map[string]any{
 				"schema-name":   map[string]string{"type": "string"},
+				"package-name":  map[string]string{"type": "string"},
 				"required-only": map[string]any{"type": "boolean", "default": false},
 			},
 		},

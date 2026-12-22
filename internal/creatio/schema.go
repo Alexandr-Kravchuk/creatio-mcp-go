@@ -3,10 +3,10 @@ package creatio
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 )
 
 const mergedSchemaPackageName = "(merged: all packages)"
@@ -19,7 +19,11 @@ var friendlyDataValueTypes = map[int]string{
 	43: "RichText", 44: "WebLink", 45: "Email", 47: "Decimal0", 48: "Currency0", 49: "Currency1", 50: "Currency3",
 }
 
+// EntitySchemaPropertiesRequest names one schema. An empty PackageName reads the merged runtime schema across
+// all packages; a package name reads that package layer through the schema designer. RequiredOnly drops the
+// other columns and leaves the counts unfiltered.
 type EntitySchemaPropertiesRequest struct {
+	PackageName  string
 	SchemaName   string
 	RequiredOnly bool
 }
@@ -108,12 +112,15 @@ type runtimeSchemaColumn struct {
 	ReferenceSchemaName *string         `json:"referenceSchemaName"`
 }
 
-// GetEntitySchemaProperties reads the effective schema snapshot through Creatio's native
-// RuntimeEntitySchemaRequest endpoint. It intentionally implements the merged all-packages view;
-// package-scoped designer reads are not approximated.
+// GetEntitySchemaProperties mirrors clio's GetEntitySchemaPropertiesCommand: without a package it reads the
+// effective schema through Creatio's native RuntimeEntitySchemaRequest endpoint, with one it reads that package
+// layer (schemapackageread.go).
 func (c *Client) GetEntitySchemaProperties(ctx context.Context, input EntitySchemaPropertiesRequest) (EntitySchemaProperties, error) {
 	if strings.TrimSpace(input.SchemaName) == "" {
-		return EntitySchemaProperties{}, fmt.Errorf("schema-name is required")
+		return EntitySchemaProperties{}, errors.New("schema-name is required.")
+	}
+	if strings.TrimSpace(input.PackageName) != "" {
+		return c.packageSchemaProperties(ctx, input)
 	}
 	requestBody, err := json.Marshal(struct {
 		Name string `json:"Name"`
@@ -121,19 +128,15 @@ func (c *Client) GetEntitySchemaProperties(ctx context.Context, input EntitySche
 	if err != nil {
 		return EntitySchemaProperties{}, fmt.Errorf("encode runtime schema request: %w", err)
 	}
-	responseBody, err := c.postDataServiceJSON(ctx, "RuntimeEntitySchemaRequest", requestBody, 45*time.Second, maxResponseBytes)
-	if err != nil {
-		return EntitySchemaProperties{}, err
-	}
 	var response runtimeSchemaResponse
-	if err := json.Unmarshal(responseBody, &response); err != nil {
-		return EntitySchemaProperties{}, fmt.Errorf("RuntimeEntitySchemaRequest returned invalid JSON: %w", err)
+	if err := c.runtimeSchemaJSON(ctx, requestBody, &response); err != nil {
+		return EntitySchemaProperties{}, err
 	}
 	if !response.Success || response.Schema == nil {
 		if response.ErrorInfo != nil && response.ErrorInfo.Message != "" {
-			return EntitySchemaProperties{}, fmt.Errorf("runtime schema read failed: %s", response.ErrorInfo.Message)
+			return EntitySchemaProperties{}, errors.New(response.ErrorInfo.Message)
 		}
-		return EntitySchemaProperties{}, fmt.Errorf("runtime schema %q was not returned by Creatio", input.SchemaName)
+		return EntitySchemaProperties{}, fmt.Errorf("Runtime schema '%s' was not returned by Creatio.", strings.TrimSpace(input.SchemaName))
 	}
 	return mapRuntimeSchema(*response.Schema, input.SchemaName, input.RequiredOnly), nil
 }
