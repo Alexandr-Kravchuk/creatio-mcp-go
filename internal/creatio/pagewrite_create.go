@@ -208,7 +208,7 @@ func (c *Client) pageWriteFindTemplate(ctx context.Context, nameOrUID string) (*
 // pageWriteClientUnitExists is clio's PageSchemaMetadataHelper.SchemaNameExists: a client-unit SysSchema row
 // with that name. clio reads any lookup failure as "does not exist" and goes on.
 func (c *Client) pageWriteClientUnitExists(ctx context.Context, schemaName string) (bool, error) {
-	rows, err := c.selectRows(ctx, map[string]any{
+	rows, err := c.pageRows(ctx, map[string]any{
 		"rootSchemaName": "SysSchema", "operationType": 0,
 		"filters": map[string]any{"filterType": 6, "logicalOperation": 0, "isEnabled": true, "trimDateTimeParameterToDate": false,
 			"items": map[string]any{
@@ -226,7 +226,7 @@ func (c *Client) pageWriteClientUnitExists(ctx context.Context, schemaName strin
 
 // pageWriteEntitySchemaUID is clio's PageSchemaMetadataHelper.QueryEntitySchemaUId.
 func (c *Client) pageWriteEntitySchemaUID(ctx context.Context, entitySchemaName string) (string, string) {
-	rows, err := c.selectRows(ctx, map[string]any{
+	rows, err := c.pageRows(ctx, map[string]any{
 		"rootSchemaName": "SysSchema", "operationType": 0,
 		"filters": map[string]any{"filterType": 6, "logicalOperation": 0, "isEnabled": true, "items": map[string]any{
 			"byName":    schemaWriteTextEquals("Name", entitySchemaName),
@@ -251,7 +251,7 @@ func (c *Client) pageWriteEntitySchemaUID(ctx context.Context, entitySchemaName 
 // (not its hierarchy's), copied into the new page.
 func (c *Client) pageWriteTemplateStrings(ctx context.Context, templateUID string) (*jnode, string) {
 	body, _ := json.Marshal(map[string]any{"schemaUId": templateUID, "useFullHierarchy": false})
-	payload, err := c.callService(ctx, serviceCall{Route: pageWriteGetDesignerRoute, Body: body, Timeout: schemaWriteDesignerTimeout,
+	payload, err := c.callService(ctx, serviceCall{Route: pageWriteGetDesignerRoute, Body: body, Timeout: pageCallTimeout,
 		Limit: schemaWriteResponseBytes})
 	if err != nil {
 		return nil, err.Error()
@@ -386,7 +386,7 @@ func pageWriteNullableString(value string) *jnode {
 // ParseSaveErrorMessage with "Failed to create page schema" as the fallback.
 func (c *Client) pageWriteSaveNew(ctx context.Context, schema *jnode) string {
 	payload, err := c.callService(ctx, serviceCall{Route: pageWriteSaveDesignerRoute, Body: schema.newtonsoftJSON(),
-		Timeout: schemaWriteDesignerTimeout, Limit: schemaWriteResponseBytes})
+		Timeout: pageCallTimeout, Limit: schemaWriteResponseBytes})
 	if err != nil {
 		return err.Error()
 	}

@@ -391,11 +391,15 @@ type selectRowsResponse struct {
 }
 
 func (c *Client) selectRows(ctx context.Context, query any) ([]map[string]json.RawMessage, error) {
+	return c.selectRowsWithin(ctx, query, 45*time.Second)
+}
+
+func (c *Client) selectRowsWithin(ctx context.Context, query any, timeout time.Duration) ([]map[string]json.RawMessage, error) {
 	body, err := json.Marshal(query)
 	if err != nil {
 		return nil, fmt.Errorf("encode SelectQuery: %w", err)
 	}
-	response, err := c.postDataServiceJSON(ctx, "SelectQuery", body, 45*time.Second, maxResponseBytes)
+	response, err := c.postDataServiceJSON(ctx, "SelectQuery", body, timeout, maxResponseBytes)
 	if err != nil {
 		return nil, err
 	}

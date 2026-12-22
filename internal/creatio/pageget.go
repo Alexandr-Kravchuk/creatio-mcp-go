@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf16"
 )
 
@@ -345,7 +344,7 @@ func (c *Client) pageSchemaRow(ctx context.Context, schemaName string) (map[stri
 		"Name": "Name", "UId": "UId", "PackageName": "SysPackage.Name", "PackageUId": "SysPackage.UId",
 		"ParentSchemaName": "[SysSchema:Id:Parent].Name",
 	}, map[string]any{"filter0": eqFilter("Name", schemaName, 1), "filter1": eqFilter("ManagerName", "ClientUnitSchemaManager", 1)}, 1)
-	rows, err := c.selectRows(ctx, query)
+	rows, err := c.pageRows(ctx, query)
 	if err != nil {
 		if message, ok := c.metadataSelectFailure(err); ok {
 			return nil, errors.New(message)
@@ -365,7 +364,7 @@ func (c *Client) pageSchemaRow(ctx context.Context, schemaName string) (map[stri
 // returns empty so the caller falls back to the schema's own package, as clio does.
 func (c *Client) pageDesignPackageUID(ctx context.Context, schemaUID string) string {
 	body, _ := json.Marshal(map[string]any{"schemaUId": schemaUID, "userLevelSchema": false})
-	response, err := c.postCreatioServiceJSON(ctx, "ServiceModel/ApplicationPackagesService.svc/GetDesignPackageUId", body, 45*time.Second, maxResponseBytes)
+	response, err := c.postCreatioServiceJSON(ctx, "ServiceModel/ApplicationPackagesService.svc/GetDesignPackageUId", body, pageCallTimeout, maxResponseBytes)
 	if err != nil {
 		return ""
 	}
@@ -395,7 +394,7 @@ func pageHierarchyFailure(response json.RawMessage) string {
 
 func (c *Client) pageLayers(ctx context.Context, schemaUID, packageUID string) ([]pageLayer, error) {
 	body, _ := json.Marshal(map[string]any{"schemaUId": schemaUID, "packageUId": packageUID, "useFullHierarchy": true, "userLevelSchema": false})
-	response, err := c.postCreatioServiceJSON(ctx, "ServiceModel/ClientUnitSchemaDesignerService.svc/GetParentSchemas", body, 120*time.Second, pageHierarchyResponseBytes)
+	response, err := c.postCreatioServiceJSON(ctx, "ServiceModel/ClientUnitSchemaDesignerService.svc/GetParentSchemas", body, pageCallTimeout, pageHierarchyResponseBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -463,7 +462,7 @@ func (c *Client) pagePackageName(ctx context.Context, packageUID string) *string
 		return nil
 	}
 	body, _ := json.Marshal(packageUID)
-	if response, err := c.postCreatioServiceJSON(ctx, "ServiceModel/PackageService.svc/GetPackageProperties", body, 45*time.Second, maxResponseBytes); err == nil {
+	if response, err := c.postCreatioServiceJSON(ctx, "ServiceModel/PackageService.svc/GetPackageProperties", body, pageCallTimeout, maxResponseBytes); err == nil {
 		var decoded struct {
 			Success bool `json:"success"`
 			Package struct {
@@ -477,7 +476,7 @@ func (c *Client) pagePackageName(ctx context.Context, packageUID string) *string
 			}
 		}
 	}
-	rows, err := c.selectRows(ctx, entityQuery("SysPackage", map[string]string{"Name": "Name"},
+	rows, err := c.pageRows(ctx, entityQuery("SysPackage", map[string]string{"Name": "Name"},
 		map[string]any{"byUId": eqFilter("UId", packageUID, 0)}, 1))
 	if err != nil || len(rows) == 0 {
 		return nil
@@ -486,7 +485,7 @@ func (c *Client) pagePackageName(ctx context.Context, packageUID string) *string
 }
 
 func (c *Client) replacingSchemaInPackage(ctx context.Context, schemaName, packageUID string) *pageLayer {
-	rows, err := c.selectRows(ctx, entityQuery("SysSchema", map[string]string{"UId": "UId"}, map[string]any{
+	rows, err := c.pageRows(ctx, entityQuery("SysSchema", map[string]string{"UId": "UId"}, map[string]any{
 		"byName": eqFilter("Name", schemaName, 1), "byManager": eqFilter("ManagerName", "ClientUnitSchemaManager", 1),
 		"byPackage": eqFilter("SysPackage.UId", packageUID, 0),
 	}, 1))
@@ -516,7 +515,7 @@ func (c *Client) editableSchemaInfo(ctx context.Context, editable *pageLayer) *P
 	if editable == nil {
 		return &PageEditableInfo{}
 	}
-	rows, err := c.selectRows(ctx, entityQuery("SysSchema", map[string]string{"Checksum": "Checksum", "ModifiedOn": "ModifiedOn"}, map[string]any{
+	rows, err := c.pageRows(ctx, entityQuery("SysSchema", map[string]string{"Checksum": "Checksum", "ModifiedOn": "ModifiedOn"}, map[string]any{
 		"byUId": eqFilter("UId", editable.UID, 0), "byManager": eqFilter("ManagerName", "ClientUnitSchemaManager", 1),
 	}, 1))
 	if err != nil || len(rows) == 0 {

@@ -61,7 +61,23 @@ all of it, in clio's order and with clio's texts, and the warning is gone. The s
 
 Two replacing schemas with one name in one design package make the designer save one and read the other, so `newChecksum`
 does not change and a pinned save is refused. clio answers the same: 12 orderings of the two schemas on the fake gave
-equal answers. Two processes that save a page with no replacing schema at the same moment can create such a pair.
+equal answers. In one test run, after a restart of the site, every save went to one schema and every read showed the body of
+the other. A fake that names the first and returns the body of the second gives that picture, with both servers alike.
+
+Such a pair appears when two saves of a page with no replacing schema overlap, because each finds none and creates one.
+Two clio CLI processes do it, without any MCP server; clio's e2e test `ClioPagesMetaJson_Should_StayWhole_When_TwoProcessesSaveOneSchema`
+starts exactly that, so on a fresh stand it can leave the pair for the page tests that follow.
+
+Inside one server it must not happen, and two causes were removed here:
+
+- `update-page`, `sync-pages`, `create-page`, `get-page` and `get-page-hierarchy` run one at a time per environment and
+  account, as in clio (`pagequeue.go`). Before, two saves at once left two schemas; clio's server left one.
+- Page requests have no time limit of their own, as in clio. Before, a lookup in the design package that took over 45 s
+  read as "no such schema", and a save that took over 100 s was reported as failed while Creatio still stored it; the next
+  save then created a second schema.
+
+`localize-page` does not wait in that queue yet. It never creates a schema, but a save that lands between its read and its
+write is overwritten.
 
 ## Known differences
 

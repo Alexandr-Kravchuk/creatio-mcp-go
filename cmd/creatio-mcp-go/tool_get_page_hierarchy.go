@@ -47,7 +47,11 @@ func init() {
 			refusal := redacted(failure)
 			return structuredToolResult(creatio.PageHierarchyResult{Error: refusal}), nil
 		}
-		return structuredToolResult(client.GetPageHierarchy(ctx, input)), nil
+		var result creatio.PageHierarchyResult
+		if err := client.InPageQueue(ctx, func() { result = client.GetPageHierarchy(ctx, input) }); err != nil {
+			return nil, err
+		}
+		return structuredToolResult(result), nil
 	}, "schema-name", "metadata-only", "offset", "limit"))
 }
 

@@ -381,7 +381,7 @@ func pageWriteHierarchyHint(message string) string {
 
 // pageWriteSysSchemaRow is PageSchemaMetadataHelper.QuerySysSchemaRow for the UId of a client-unit schema.
 func (c *Client) pageWriteSysSchemaRow(ctx context.Context, schemaName string) (map[string]json.RawMessage, string) {
-	rows, err := c.selectRows(ctx, map[string]any{
+	rows, err := c.pageRows(ctx, map[string]any{
 		"rootSchemaName": "SysSchema", "operationType": 0,
 		"filters": map[string]any{"filterType": 6, "logicalOperation": 0, "isEnabled": true, "trimDateTimeParameterToDate": false,
 			"items": map[string]any{
@@ -411,7 +411,7 @@ func (c *Client) pageWriteSchemaRowByUID(ctx context.Context, schemaUID string) 
 	column := func(path string) map[string]any {
 		return map[string]any{"expression": map[string]any{"expressionType": 0, "columnPath": path}}
 	}
-	rows, err := c.selectRows(ctx, map[string]any{
+	rows, err := c.pageRows(ctx, map[string]any{
 		"rootSchemaName": "SysSchema", "operationType": 0,
 		"filters": map[string]any{"filterType": 6, "logicalOperation": 0, "isEnabled": true, "items": map[string]any{
 			"byUId":     pageWriteGUIDEquals("UId", schemaUID),
@@ -448,7 +448,7 @@ func (c *Client) pageWriteSchemaInPackage(ctx context.Context, schemaName, packa
 	if strings.TrimSpace(schemaName) == "" || strings.TrimSpace(packageUID) == "" {
 		return ""
 	}
-	rows, err := c.selectRows(ctx, map[string]any{
+	rows, err := c.pageRows(ctx, map[string]any{
 		"rootSchemaName": "SysSchema", "operationType": 0,
 		"filters": map[string]any{"filterType": 6, "logicalOperation": 0, "isEnabled": true, "items": map[string]any{
 			"byName":    schemaWriteTextEquals("Name", schemaName),
@@ -467,7 +467,7 @@ func (c *Client) pageWriteSchemaInPackage(ctx context.Context, schemaName, packa
 // pageWriteDesignPackage is PageDesignerHierarchyClient.GetDesignPackageUId, which fails loudly.
 func (c *Client) pageWriteDesignPackage(ctx context.Context, schemaUID string) (string, error) {
 	body, _ := json.Marshal(map[string]any{"schemaUId": schemaUID, "userLevelSchema": false})
-	payload, err := c.callService(ctx, serviceCall{Route: "ServiceModel/ApplicationPackagesService.svc/GetDesignPackageUId", Body: body})
+	payload, err := c.callService(ctx, serviceCall{Route: "ServiceModel/ApplicationPackagesService.svc/GetDesignPackageUId", Body: body, Timeout: pageCallTimeout})
 	if err != nil {
 		return "", err
 	}
@@ -574,7 +574,7 @@ func (c *Client) pageWriteCheckExternal(ctx context.Context, request *PageUpdate
 // pageWriteGetSchema is TryGetSchema: the designer schema without its hierarchy.
 func (c *Client) pageWriteGetSchema(ctx context.Context, schemaUID string) (*jnode, string) {
 	body, _ := json.Marshal(map[string]any{"schemaUId": schemaUID, "useFullHierarchy": false})
-	payload, err := c.callService(ctx, serviceCall{Route: pageWriteGetDesignerRoute, Body: body, Timeout: schemaWriteDesignerTimeout,
+	payload, err := c.callService(ctx, serviceCall{Route: pageWriteGetDesignerRoute, Body: body, Timeout: pageCallTimeout,
 		Limit: schemaWriteResponseBytes})
 	if err != nil {
 		panic(err)
@@ -967,7 +967,7 @@ func pageWriteProjectedLoss(projection *PageAppendProjection) []string {
 func (c *Client) pageWriteSaveSchema(ctx context.Context, request *PageUpdateRequest, schema *jnode) string {
 	request.saveOutcomeUnknown = true
 	payload, err := c.callService(ctx, serviceCall{Route: pageWriteSaveDesignerRoute, Body: schema.newtonsoftJSON(),
-		Timeout: schemaWriteDesignerTimeout, Limit: schemaWriteResponseBytes})
+		Timeout: pageCallTimeout, Limit: schemaWriteResponseBytes})
 	if err != nil {
 		panic(err)
 	}
@@ -977,7 +977,7 @@ func (c *Client) pageWriteSaveSchema(ctx context.Context, request *PageUpdateReq
 	}
 	request.saveOutcomeUnknown = false
 	if success := response.get("success"); success != nil && success.kind == jkBool && success.flag {
-		_, _ = c.serviceRequest(ctx, serviceCall{Route: pageWriteResetScriptCacheRoute, Body: []byte{}})
+		_, _ = c.serviceRequest(ctx, serviceCall{Route: pageWriteResetScriptCacheRoute, Body: []byte{}, Timeout: pageCallTimeout})
 		return ""
 	}
 	return pageWriteActionableHint(schemaWriteSaveErrorMessage(response, "Failed to save page schema"))

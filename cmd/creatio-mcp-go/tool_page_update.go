@@ -57,9 +57,13 @@ func updatePage(ctx context.Context, client *creatio.Client, failure error, requ
 	if failure != nil {
 		response.Error = redacted(failure)
 	} else {
-		response = client.UpdatePage(ctx, request)
-		if response.Success && verify {
-			client.VerifyPage(ctx, request.SchemaName, includeOperations, &response)
+		if err := client.InPageQueue(ctx, func() {
+			response = client.UpdatePage(ctx, request)
+			if response.Success && verify {
+				client.VerifyPage(ctx, request.SchemaName, includeOperations, &response)
+			}
+		}); err != nil {
+			return response, err
 		}
 	}
 	creatio.AttachPageWriteDigest(request, &response)

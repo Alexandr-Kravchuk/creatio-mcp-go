@@ -42,12 +42,17 @@ func init() {
 			refusal := redacted(failure)
 			return structuredToolResult(creatio.PageGetResult{Error: refusal}), nil
 		}
-		result := client.GetPage(ctx, creatio.PageGetRequest{SchemaName: schemaName, IncludeOperations: includeOperations})
-		if !result.Success {
-			return structuredToolResult(result), nil
+		var result creatio.PageGetResult
+		if err := client.InPageQueue(ctx, func() {
+			result = client.GetPage(ctx, creatio.PageGetRequest{SchemaName: schemaName, IncludeOperations: includeOperations})
+			if result.Success {
+				result = client.WritePageFilesFor(result, schemaName, outputDirectory,
+					pageWriteArgText(args, "environment-name"), pageWriteArgText(args, "uri"))
+			}
+		}); err != nil {
+			return nil, err
 		}
-		return structuredToolResult(client.WritePageFilesFor(result, schemaName, outputDirectory,
-			pageWriteArgText(args, "environment-name"), pageWriteArgText(args, "uri"))), nil
+		return structuredToolResult(result), nil
 	}, "schema-name", "output-directory", "include-operations"), withAnnotations(localWriteAnnotations))
 }
 

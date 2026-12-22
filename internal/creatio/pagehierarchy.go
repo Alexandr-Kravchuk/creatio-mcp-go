@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 )
 
 // hierarchyGetBodyBudget is clio's DefaultBodySizeBudgetChars: when the bodies of the selected window add up
@@ -177,7 +176,7 @@ func (c *Client) hierarchyGetChain(ctx context.Context, schemaName string) ([]pa
 // anchored on the runtime package can miss replacing layers.
 func (c *Client) hierarchyGetDesignPackageUID(ctx context.Context, schemaUID string) (string, error) {
 	body, _ := json.Marshal(map[string]any{"schemaUId": schemaUID, "userLevelSchema": false})
-	response, err := c.postCreatioServiceJSON(ctx, "ServiceModel/ApplicationPackagesService.svc/GetDesignPackageUId", body, 45*time.Second, maxResponseBytes)
+	response, err := c.postCreatioServiceJSON(ctx, "ServiceModel/ApplicationPackagesService.svc/GetDesignPackageUId", body, pageCallTimeout, maxResponseBytes)
 	if err != nil {
 		return "", err
 	}

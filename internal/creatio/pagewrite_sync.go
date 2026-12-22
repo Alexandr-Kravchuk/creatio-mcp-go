@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -160,17 +161,24 @@ func pageSyncResponse(results []*PageSyncPageResult) PageSyncResponse {
 // Save saves the pages that have no answer yet, in order. What their checks need from the parent schemas is
 // read before the first save.
 func (b *PageSyncBatch) Save(ctx context.Context) PageSyncResponse {
+	if !slices.Contains(b.results, nil) {
+		return pageSyncResponse(b.results)
+	}
 	bases := make([]pageMergedBase, len(b.results))
 	for index, page := range b.request.Pages {
 		if b.results[index] == nil && b.request.Validate {
 			bases[index] = b.target.syncBase(ctx, page)
 		}
 	}
-	for index, page := range b.request.Pages {
-		if b.results[index] == nil {
-			result := b.savePage(ctx, page, b.lint[index], bases[index])
-			b.results[index] = &result
+	if err := b.target.Client.InPageQueue(ctx, func() {
+		for index, page := range b.request.Pages {
+			if b.results[index] == nil {
+				result := b.savePage(ctx, page, b.lint[index], bases[index])
+				b.results[index] = &result
+			}
 		}
+	}); err != nil {
+		return b.Fail(err.Error())
 	}
 	return pageSyncResponse(b.results)
 }
