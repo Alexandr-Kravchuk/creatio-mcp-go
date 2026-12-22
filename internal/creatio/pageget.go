@@ -63,13 +63,15 @@ type PageMetadata struct {
 	SchemaTypeValue                    *int              `json:"schema-type-value,omitempty"`
 }
 
+// PageOwnBodyStats carries either the operation list (empty but present when there are none) or, for
+// include-operations=false, the counts alone.
 type PageOwnBodyStats struct {
 	ViewConfigDiffOperations      int             `json:"viewConfigDiffOperations"`
 	ViewModelConfigDiffOperations int             `json:"viewModelConfigDiffOperations"`
 	ModelConfigDiffOperations     int             `json:"modelConfigDiffOperations"`
 	HandlerEntries                int             `json:"handlerEntries"`
 	BodyLength                    int             `json:"bodyLength"`
-	ViewConfigDiffOps             []PageOperation `json:"viewConfigDiffOps,omitempty"`
+	ViewConfigDiffOps             []PageOperation `json:"viewConfigDiffOps,omitzero"`
 	ViewConfigDiffOpCounts        *orderedCounts  `json:"viewConfigDiffOpCounts,omitempty"`
 	HandlerRequests               []string        `json:"handlerRequests"`
 }
@@ -449,7 +451,7 @@ func hierarchyArray(raw json.RawMessage) *jnode {
 
 func ownBodySummary(schema pageLayer) (*PageOwnBodyStats, error) {
 	if schema.Body == nil || strings.TrimSpace(*schema.Body) == "" {
-		return &PageOwnBodyStats{HandlerRequests: []string{}}, nil
+		return &PageOwnBodyStats{ViewConfigDiffOps: []PageOperation{}, HandlerRequests: []string{}}, nil
 	}
 	body := *schema.Body
 	parsed, err := parsePageBody(body)

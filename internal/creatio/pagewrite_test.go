@@ -342,7 +342,7 @@ func TestSyncPagesAnswersOfflineFailuresAndSavesTheRest(t *testing.T) {
 	}
 	response := newFormsTestClient(t, server.URL).SyncPages(context.Background(), request, results)
 	if response.Success || len(response.Pages) != 3 || !response.Pages[2].Success || stand.saved == nil ||
-		response.Pages[2].Validation.Warnings[0] != PageWriteValidationGapWarning {
+		!strings.Contains(response.Pages[2].Validation.Warnings[0], "External-modification detection did not run") {
 		t.Fatalf("response %#v", response)
 	}
 	failed := PageSyncFillPending(PageSyncPrepass(request), request, "Environment 'x' not found")

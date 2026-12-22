@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/creatio"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -12,22 +11,18 @@ import (
 // resolved; an unusable environment fails only the pages still to be saved.
 func init() {
 	registerTool(map[string]any{"name": "sync-pages"}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
-		var input struct {
-			Pages           []creatio.PageSyncPageInput `json:"pages"`
-			Validate        *bool                       `json:"validate"`
-			Verify          *bool                       `json:"verify"`
-			OutputDirectory string                      `json:"output-directory"`
-		}
-		if err := decodeStrictArgs(withoutEnvironmentArgs(args, scopeName), &input); err != nil {
-			return nil, fmt.Errorf("decode sync-pages arguments: %w", err)
+		input := pageToolArgs{tool: "sync-pages", args: args}
+		request := creatio.PageSyncRequest{EnvironmentName: pageWriteArgText(args, "environment-name")}
+		validate, verify := input.flag("validate"), input.flag("verify")
+		request.Validate, request.Verify = validate == nil || *validate, verify != nil && *verify
+		request.OutputDirectory = input.text("output-directory")
+		if request.Pages = input.pages(); input.err != nil {
+			return nil, input.err
 		}
 		client, failure, err := envs.resolve("sync-pages", args, scopeName)
 		if err != nil {
 			return nil, err
 		}
-		request := creatio.PageSyncRequest{EnvironmentName: pageWriteArgText(args, "environment-name"), Pages: input.Pages,
-			Validate: input.Validate == nil || *input.Validate, Verify: input.Verify != nil && *input.Verify,
-			OutputDirectory: input.OutputDirectory}
 		results := creatio.PageSyncPrepass(request)
 		if failure != nil {
 			return structuredToolResult(creatio.PageSyncFillPending(results, request, redacted(failure))), nil

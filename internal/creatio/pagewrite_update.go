@@ -55,6 +55,14 @@ type PageUpdateRequest struct {
 	conditionalChecksum     string
 	conditionalSchemaAbsent bool
 	conditionalApplied      bool
+	// conditionalDesignPackageUID matches a baseline that recorded no editable schema by its design package.
+	conditionalDesignPackageUID string
+	// detectionDidNotRun is the warning of a save nothing checks (clio's DetectionDidNotRunWarning).
+	detectionDidNotRun string
+	// saveOutcomeUnknown is true from sending SaveSchema until its answer is read: the write may have landed.
+	saveOutcomeUnknown bool
+	// NotifyDesignerPresence asks for the Designer Presence event after a real save; only update-page sends it.
+	NotifyDesignerPresence bool
 }
 
 // ConditionalBaselineApplied reports that a selector-targeted save landed on the schema its baseline
@@ -491,7 +499,8 @@ func pageWriteSchemaUIDsMatch(recorded, resolved string) bool {
 
 // pageWriteCheckExternal is TryCheckForExternalModification (with PromoteConditionalBaselineWhenTargetMatches).
 func (c *Client) pageWriteCheckExternal(ctx context.Context, request *PageUpdateRequest, context_ *pageWriteContext) *PageUpdateResponse {
-	if pageWriteSchemaUIDsMatch(request.conditionalSchemaUID, context_.editableUID) {
+	if pageWriteSchemaUIDsMatch(request.conditionalSchemaUID, context_.editableUID) ||
+		pageWriteSchemaUIDsMatch(request.conditionalDesignPackageUID, context_.designPackageUID) {
 		request.conditionalApplied = true
 		if strings.TrimSpace(request.ExpectedChecksum) == "" {
 			request.ExpectedChecksum = request.conditionalChecksum
@@ -817,7 +826,7 @@ func (c *Client) pageWriteSave(ctx context.Context, request *PageUpdateRequest, 
 	if failure != nil {
 		return *failure
 	}
-	if problem := c.pageWriteSaveSchema(ctx, prepared.schema); problem != "" {
+	if problem := c.pageWriteSaveSchema(ctx, request, prepared.schema); problem != "" {
 		return pageUpdateFailure(problem)
 	}
 	response := pageWriteSuccess(request, false, prepared.registered)
@@ -830,6 +839,11 @@ func (c *Client) pageWriteSave(ctx context.Context, request *PageUpdateRequest, 
 		response.Warnings = warnings
 	}
 	c.pageWritePostSaveChecksum(ctx, request, context_, &response)
+	if request.NotifyDesignerPresence {
+		if warning := c.notifyPageSaved(ctx, request.SchemaName); warning != "" {
+			response.Warnings = append(response.Warnings, warning)
+		}
+	}
 	return response
 }
 
@@ -855,7 +869,8 @@ func pageWriteProjectedLoss(projection *PageAppendProjection) []string {
 
 // pageWriteSaveSchema is TrySaveSchema: SaveSchema, then the best-effort ResetScriptCache the page designer
 // sends after a save.
-func (c *Client) pageWriteSaveSchema(ctx context.Context, schema *jnode) string {
+func (c *Client) pageWriteSaveSchema(ctx context.Context, request *PageUpdateRequest, schema *jnode) string {
+	request.saveOutcomeUnknown = true
 	payload, err := c.callService(ctx, serviceCall{Route: pageWriteSaveDesignerRoute, Body: schema.newtonsoftJSON(),
 		Timeout: schemaWriteDesignerTimeout, Limit: schemaWriteResponseBytes})
 	if err != nil {
@@ -865,6 +880,7 @@ func (c *Client) pageWriteSaveSchema(ctx context.Context, schema *jnode) string 
 	if err != nil || !response.isObject() {
 		panic(errors.New(pageWriteNewtonsoftParseError(payload, err)))
 	}
+	request.saveOutcomeUnknown = false
 	if success := response.get("success"); success != nil && success.kind == jkBool && success.flag {
 		_, _ = c.serviceRequest(ctx, serviceCall{Route: pageWriteResetScriptCacheRoute, Body: []byte{}})
 		return ""

@@ -103,9 +103,12 @@ func pageWriteSyntaxFailure(request *PageUpdateRequest, syntax string) PageUpdat
 }
 
 // ArmPageBaseline is PageBaselineGuard.TryArm for this client: a call that named neither an environment nor a
-// URI (this server's CREATIO_* default) is identified by the configured URL.
+// URI (this server's CREATIO_* default) is identified by the configured URL. The client is nil when the
+// environment cannot be used.
 func (c *Client) ArmPageBaseline(request *PageUpdateRequest, outputDirectory string) (string, bool, string) {
-	c.pageWriteIdentity(request)
+	if c != nil {
+		c.pageWriteIdentity(request)
+	}
 	return pageWriteArm(request, outputDirectory)
 }
 
@@ -115,21 +118,21 @@ func (c *Client) pageWriteIdentity(request *PageUpdateRequest) {
 	}
 }
 
+// PageBaselineWarning is PageBaselineGuard.ForSaveOutcome: the arming warning as it stands after the save.
+func PageBaselineWarning(warning string, request *PageUpdateRequest, saved bool) string {
+	return pageWriteForOutcome(warning, request, saved)
+}
+
 // RefreshPageBaseline is PageBaselineGuard.RefreshOrDrop.
 func RefreshPageBaseline(metaPath string, request *PageUpdateRequest, response *PageUpdateResponse) string {
 	return pageWriteRefreshOrDrop(metaPath, request, response)
 }
 
-// VerifyPage is update-page's best-effort read-back: the page metadata get-page would answer.
-func (c *Client) VerifyPage(ctx context.Context, schemaName string, includeOperations *bool) (page *PageMetadata) {
-	defer func() {
-		if recover() != nil {
-			page = nil
-		}
-	}()
-	result := c.GetPage(ctx, PageGetRequest{SchemaName: schemaName, IncludeOperations: includeOperations})
-	if !result.Success {
-		return nil
+// VerifyPage is update-page's best-effort read-back: the page metadata get-page would answer, complete unless
+// include-operations is false.
+func (c *Client) VerifyPage(ctx context.Context, schemaName string, includeOperations *bool, response *PageUpdateResponse) {
+	defer func() { _ = recover() }()
+	if result := c.GetPage(ctx, PageGetRequest{SchemaName: schemaName, IncludeOperations: includeOperations}); result.Success {
+		response.Page = result.Page
 	}
-	return result.Page
 }

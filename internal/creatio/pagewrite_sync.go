@@ -185,8 +185,8 @@ func (c *Client) syncPage(ctx context.Context, request PageSyncRequest, page Pag
 		OptionalProperties: page.OptionalProperties, EnvironmentName: request.EnvironmentName, Force: force,
 		Validate: request.Validate, ExpectedChecksum: page.Checksum}
 	metaPath, refresh, baselineWarning := c.ArmPageBaseline(update, request.OutputDirectory)
-	validation = pageWriteSyncWarnings(validation, baselineWarning)
 	response := c.UpdatePage(ctx, update)
+	validation = pageWriteSyncWarnings(validation, pageWriteForOutcome(baselineWarning, update, response.Success))
 	if !response.Success {
 		return PageSyncPageResult{SchemaName: page.SchemaName, Validation: validation, Error: response.Error,
 			Conflict: response.Conflict, ConflictDetails: response.ConflictDetails}
