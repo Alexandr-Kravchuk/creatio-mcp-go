@@ -7,7 +7,7 @@ Started from the clio e2e tests that passed against clio 8.1.0.142 and failed ag
 - **`get-entity-schema-properties` with `package-name`** was refused. It now reads that package's layer through the
   schema designer (`GetSchemaDesignItem`, `useFullHierarchy: false`): own columns first, then the inherited ones, both
   in the designer's order; `indexes-count`, `ssp-available`, `use-record-deactivation`, `use-deny-record-rights` and
-  `use-live-editing` have values here (the merged view answers null); `required-only` filters the columns and leaves the
+  `use-live-editing` have values here (the merged view has none); `required-only` filters the columns and leaves the
   counts alone. Code: `internal/creatio/schemapackageread.go`. Arguments are bound as clio binds them: a wrong type, an
   unknown key, then the environment, then `schema-name`.
 - **`get-entity-schema-column-properties` with `package-name`** already worked but had its own loader with its own
@@ -45,6 +45,8 @@ Not run: the tests that need a stand (`EntitySchemaToolE2ETests`, `EntitySchemaR
 
 ## Known differences
 
+- Members without a value are `null` here and absent in clio, and this server adds `structuredContent`; both were so
+  before this change, for every tool that answers through `structuredToolResult`.
 - A `Const` default whose value is an object: clio answers `{"a": []}` for `{"a": 1}`; this server answers the value.
 - An HTML page that mentions a login without being the sign-in page: the answers match, but this server logs in again
   and repeats the request once, because the shared client recognises a sign-in page by looser signs (`client.go`).
