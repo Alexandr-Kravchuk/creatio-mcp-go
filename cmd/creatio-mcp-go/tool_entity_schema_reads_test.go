@@ -95,6 +95,7 @@ func TestClioRunRefusesArgsThatAreNotAnObject(t *testing.T) {
 		{"string through the other executor", "clio-run-destructive", `{"command":"sync-schemas","args":"x"}`, "invalid-parameter-type: argument 'args' for MCP tool 'clio-run-destructive' must be a JSON object, not a JSON string."},
 		{"number", "clio-run", `{"command":"sync-schemas","args":123}`, "invalid-parameter-type: argument 'args' for MCP tool 'clio-run' must be an object. Received an incompatible JSON value."},
 		{"array", "clio-run", `{"command":"sync-schemas","args":[]}`, "invalid-parameter-type: argument 'args' for MCP tool 'clio-run' must be an object. Received an incompatible JSON value."},
+		{"command of a wrong type", "clio-run", `{"command":5}`, "invalid-parameter-type: argument 'command' for MCP tool 'clio-run' must be a string"},
 		{"wrong args before a missing command", "clio-run", `{"args":123}`, "invalid-parameter-type: argument 'args' for MCP tool 'clio-run' must be an object."},
 	} {
 		t.Run(item.name, func(t *testing.T) {

@@ -170,6 +170,24 @@ func TestFindEntitySchemaNamesAnAnswerThatIsNotJSON(t *testing.T) {
 	}
 }
 
+// The package lookup before every designer read or write names a broken answer the same way.
+func TestPackageLookupNamesAnAnswerThatIsNotJSON(t *testing.T) {
+	for body, want := range map[string]string{
+		schemaPackageTestErrorPage: "SelectQuery returned an HTML page instead of JSON. URL: ",
+		"":                         "SelectQuery returned an empty response",
+	} {
+		fake, client := newSchemaWriteEntFake(t)
+		fake.override["Select:SysPackage"] = func(w http.ResponseWriter, _ []byte) bool { io.WriteString(w, body); return true }
+		_, err := client.GetEntitySchemaProperties(context.Background(), EntitySchemaPropertiesRequest{PackageName: "UsrParityPkg", SchemaName: "UsrParityThing"})
+		if err == nil || !strings.HasPrefix(err.Error(), want) || strings.Contains(err.Error(), "secret-marker") {
+			t.Errorf("%.20q: got %v, want %q", body, err, want)
+		}
+		if fake.count("GetSchemaDesignItem") != 0 {
+			t.Errorf("calls %v", fake.calls)
+		}
+	}
+}
+
 // Without a package both property tools read the runtime schema, and clio's reader reports the serializer's text.
 func TestMergedSchemaReadsWordAnAnswerThatIsNotJSON(t *testing.T) {
 	const start = " LineNumber: 0 | BytePositionInLine: 0."

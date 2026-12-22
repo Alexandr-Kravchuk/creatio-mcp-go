@@ -17,6 +17,8 @@ Started from the clio e2e tests that passed against clio 8.1.0.142 and failed ag
   the package lookup say "SelectQuery returned an HTML page instead of JSON"; the designer says "answered with an
   HTML/XML page instead of JSON"; a page counts as the sign-in page only when it names Creatio's sign-in route; the
   merged reads give the serializer's own text, whatever the HTTP status. The page itself is never repeated.
+  The merged reader is shared, so `get-app-info`, `dataforge-get-table-columns` and the record watcher of `run-process`
+  report a broken schema answer with the same text; in clio they share one reader too.
 - **`sync-schemas` `seed-data`** (standalone and inline `seed-rows`) was refused as "not supported by this server yet".
   It now runs `create-data-binding-db` and reports its lines. It is tried once: repeating an insert after a lost answer
   could apply the rows twice.
@@ -38,7 +40,7 @@ answer that check left only a warning and both creates succeeded; the batch stop
 - **clio's e2e tests that need no stand** (`EntitySchemaDesignerHtmlResponseE2ETests`,
   `FindEntitySchemaNonJsonResponseE2ETests`, `SchemaSyncTool_Should_Return_Invocation_Error_*`): 6 failed before the
   change, 6 passed after it, none skipped. clio itself: 6 passed.
-- **Go unit tests**: each of 11 fixes was taken out in a copy of the repository and at least one test failed every time.
+- **Go unit tests**: each of 13 changes was taken out in a copy of the repository and at least one test failed every time.
 
 Not run: the tests that need a stand (`EntitySchemaToolE2ETests`, `EntitySchemaRequiredColumnsE2ETests`, the stand part of
 `SchemaSyncToolE2ETests`) and the three new cases of `scripts/parity-cases/group-a.json`.
