@@ -16,7 +16,7 @@ package main
 // A write tool does:
 //
 //	op := compileOperations.begin(envs.tenantKey(name), name, operationDetails{PackageName: pkg})
-//	result, finished, err := runLongOperation(ctx, "compile-creatio", 0, func(ctx context.Context, stage func(string)) creatio.CommandResult {
+//	result, finished, err := runDetachedOperation(ctx, "compile-creatio", 0, func(ctx context.Context, stage func(string)) creatio.CommandResult {
 //		stage("compiling")
 //		result := client.Compile(ctx, ...)
 //		compileOperations.finish(op.ID, result.ExitCode, result.Messages)

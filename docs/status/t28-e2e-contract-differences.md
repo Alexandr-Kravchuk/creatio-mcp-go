@@ -128,5 +128,7 @@ No stand was used. These tests of clio's suite are the ones to run against one:
 
 - Recovery texts of the system-setting tools leave out clio's advice to rerun with `--debug`: this server has no such
   switch.
+- `delete-app` with an unregistered environment: clio's error starts with `[EnvironmentResolutionException]`, here it
+  does not.
 - A second restart while one is running: clio refuses it with `clio-long-operation-in-progress`; here it runs.
 - `scripts/test_install_sh.py`: `test_unknown_version_fails_and_installs_nothing` fails on the development Mac, on unchanged `main` as well.

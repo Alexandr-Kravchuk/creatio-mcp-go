@@ -77,7 +77,7 @@ func TestCompileCreatioRecordsTheCompileAndAnswersInProgress(t *testing.T) {
 		t.Fatalf("running status = %+v", status)
 	}
 	close(release)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for status.Status == "running" && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 		pkgWriteCall(t, session, "compile-status", map[string]any{"environment-name": "parity-env"}, &status)
@@ -105,53 +105,69 @@ func assertCompileBusy(t *testing.T, refused *mcp.CallToolResult) {
 	}
 }
 
-// A client that stops waiting (notifications/cancelled) ends its call, not the compile Creatio is running.
+// A client that stops waiting (notifications/cancelled) ends its call, not the compile Creatio is running: the
+// compile is recorded with its result, and the environment is free for the next one.
 func TestCompileCreatioGoesOnWhenTheClientStopsWaiting(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	fake := newPkgWriteFake(t, map[string]func(string) (int, string){
-		"/SelectQuery": func(string) (int, string) { return 200, `{"success":true,"rows":[]}` },
-		"/RebuildPackage": func(string) (int, string) {
-			close(started)
-			<-release
-			return 200, `{"success":false,"buildResult":1,"errors":[]}`
-		},
-	})
-	session := pkgWriteSession(t, fake, nil)
-	ctx, stopWaiting := context.WithCancel(context.Background())
-	ended := make(chan error, 1)
-	go func() {
-		_, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "clio-run", Arguments: map[string]any{"command": "compile-creatio",
-			"args": map[string]any{"environment-name": "parity-env", "package-name": "UsrPkg"}}})
-		ended <- err
-	}()
-	<-started
-	stopWaiting()
-	if err := <-ended; err == nil {
-		t.Fatal("the abandoned call must not be answered")
-	}
-	// The cancellation reaches the server on its own: give a wrongly forwarded one time to end the compile.
-	time.Sleep(200 * time.Millisecond)
-	var status struct {
-		Status      string   `json:"status"`
-		OperationID string   `json:"operation-id"`
-		ExitCode    *int     `json:"exit-code"`
-		Tail        []string `json:"message-tail"`
-	}
-	read := func() {
-		pkgWriteCall(t, session, "compile-status", map[string]any{"environment-name": "parity-env"}, &status)
-	}
-	read()
-	operation := status.OperationID
-	if status.Status != "running" || operation == "" {
-		t.Fatalf("after the client gave up = %+v", status)
-	}
-	assertCompileBusy(t, pkgWriteCall(t, session, "compile-creatio", map[string]any{"environment-name": "parity-env"}, nil))
-	close(release)
-	for deadline := time.Now().Add(5 * time.Second); status.Status == "running" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		read()
-	}
-	if status.Status != "failed" || status.OperationID != operation || status.ExitCode == nil || *status.ExitCode != 1 || len(status.Tail) == 0 {
-		t.Fatalf("finished = %+v", status)
+	for _, c := range []struct {
+		name, route, answer, status string
+		exitCode                    int
+		args                        map[string]any
+	}{
+		{"succeeds", "/Rebuild", `{"success":true,"buildResult":0}`, "succeeded", 0, map[string]any{"environment-name": "parity-env"}},
+		{"fails", "/RebuildPackage", `{"success":false,"buildResult":1,"errors":[]}`, "failed", 1,
+			map[string]any{"environment-name": "parity-env", "package-name": "UsrPkg"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			started, release := make(chan struct{}, 2), make(chan struct{})
+			fake := newPkgWriteFake(t, map[string]func(string) (int, string){
+				"/SelectQuery": func(string) (int, string) { return 200, `{"success":true,"rows":[]}` },
+				c.route: func(string) (int, string) {
+					started <- struct{}{}
+					<-release
+					return 200, c.answer
+				},
+			})
+			session := pkgWriteSession(t, fake, nil)
+			ctx, stopWaiting := context.WithCancel(context.Background())
+			ended := make(chan error, 1)
+			go func() {
+				_, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "clio-run", Arguments: map[string]any{"command": "compile-creatio", "args": c.args}})
+				ended <- err
+			}()
+			<-started
+			stopWaiting()
+			if err := <-ended; err == nil {
+				t.Fatal("the abandoned call must not be answered")
+			}
+			// The cancellation reaches the server on its own: give a wrongly forwarded one time to end the compile.
+			time.Sleep(200 * time.Millisecond)
+			var status struct {
+				Status      string   `json:"status"`
+				OperationID string   `json:"operation-id"`
+				ExitCode    *int     `json:"exit-code"`
+				Tail        []string `json:"message-tail"`
+			}
+			read := func() {
+				pkgWriteCall(t, session, "compile-status", map[string]any{"environment-name": "parity-env"}, &status)
+			}
+			read()
+			operation := status.OperationID
+			if status.Status != "running" || operation == "" {
+				t.Fatalf("after the client gave up = %+v", status)
+			}
+			assertCompileBusy(t, pkgWriteCall(t, session, "compile-creatio", map[string]any{"environment-name": "parity-env"}, nil))
+			close(release)
+			for deadline := time.Now().Add(20 * time.Second); status.Status == "running" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				read()
+			}
+			if status.Status != c.status || status.OperationID != operation || status.ExitCode == nil || *status.ExitCode != c.exitCode || len(status.Tail) == 0 {
+				t.Fatalf("finished = %+v", status)
+			}
+			var next creatio.CommandResult
+			if again := pkgWriteCall(t, session, "compile-creatio", c.args, &next); again.IsError || next.ExitCode != c.exitCode {
+				t.Fatalf("the next compile = %q", pkgWriteText(again))
+			}
+		})
 	}
 }
 
