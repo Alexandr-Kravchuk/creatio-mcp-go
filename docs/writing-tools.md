@@ -148,7 +148,8 @@ retention (5 minutes after finishing, 50 records, running ones kept). `progressF
 raw progress reporter.
 
 Read tools need nothing of this: `withReadDeadline` (`read_deadline.go`) answers for a read that outlives 120 s
-(`CLIO_MCP_READ_DEADLINE_SECONDS`) with clio's `creatio-timeout` envelope and cancels the tool's context.
+(`CLIO_MCP_READ_DEADLINE_SECONDS`) with clio's `creatio-timeout` envelope and cancels the tool's context. The six reads
+clio runs in worker processes (`workerBudgetTools`) take `CLIO_MCP_WORKER_BUDGET_SECONDS` and its envelope instead.
 
 ## Tests and parity
 

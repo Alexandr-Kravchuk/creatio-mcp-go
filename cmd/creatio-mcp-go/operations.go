@@ -66,8 +66,13 @@ const (
 
 // durationFromEnv reads clio's override variables: seconds, more than 0 and at most 600.
 func durationFromEnv(name string, fallback time.Duration) time.Duration {
+	return durationUpTo(name, 600, fallback)
+}
+
+// durationUpTo reads a duration in seconds, or the fallback when it is not a number in (0, most].
+func durationUpTo(name string, most float64, fallback time.Duration) time.Duration {
 	seconds, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv(name)), 64)
-	if err != nil || seconds <= 0 || seconds > 600 {
+	if err != nil || seconds <= 0 || seconds > most {
 		return fallback
 	}
 	return time.Duration(seconds * float64(time.Second))

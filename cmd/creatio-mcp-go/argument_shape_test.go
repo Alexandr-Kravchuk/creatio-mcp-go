@@ -105,3 +105,26 @@ func TestAReadThatOutlivesItsDeadlineAnswersThatARetryIsSafe(t *testing.T) {
 		}
 	}
 }
+
+// clio's reads that run in a worker process have their own budget and envelope, and ignore the read deadline.
+func TestAWorkerReadIsBoundedByTheWorkerBudgetOnly(t *testing.T) {
+	t.Setenv("CLIO_MCP_READ_DEADLINE_SECONDS", "0.05")
+	t.Setenv("CLIO_MCP_WORKER_BUDGET_SECONDS", "0.6")
+	session := standSession(t, slowStand(t, 1500*time.Millisecond, `{"success":true,"rows":[]}`), nil)
+	for tool, args := range map[string]map[string]any{
+		"list-pages": {}, "list-app-sections": {"application-code": "UsrApp"}, "odata-read": {"entity": "Contact"},
+		"execute-esq": {"query": map[string]any{"rootSchemaName": "Contact"}}, "compile-status": {},
+	} {
+		args["environment-name"] = "stub"
+		started := time.Now()
+		result, text := callText(t, session, "clio-run", map[string]any{"command": tool, "args": args})
+		answer, _ := result.StructuredContent.(map[string]any)
+		if !result.IsError || answer["worker-budget-expired"] != true || answer["read-response-timed-out"] != nil || answer["tool"] != tool ||
+			answer["budget-seconds"] != 1.0 || answer["error-class"] != "creatio-timeout" || !strings.HasPrefix(text, "MCP tool '"+tool+"' did not answer within its 1s worker budget") {
+			t.Errorf("%s: %v %q", tool, answer, text)
+		}
+		if waited := time.Since(started); waited < 500*time.Millisecond {
+			t.Errorf("%s: the read deadline ended the call after %s", tool, waited)
+		}
+	}
+}
