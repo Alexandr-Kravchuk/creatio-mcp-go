@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 // ProcessDescribeRequest identifies the process describe-business-process reads: exactly one of the three
@@ -217,6 +219,15 @@ type processDescribeFacts struct {
 
 func processDescribeNotEstablished(reason string) processDescribeFacts {
 	return processDescribeFacts{Warning: reason + ", so the version facts were not established"}
+}
+
+// processDescribeSafely runs a version read that accompanies a write: a panic in it leaves the facts not
+// established and does not touch the answer about the write.
+func processDescribeSafely(read func() processDescribeFacts) (facts processDescribeFacts) {
+	if crash := panics.Try(func() { facts = read() }); crash != nil {
+		return processDescribeNotEstablished("the process library read ended with an " + crash.Error())
+	}
+	return facts
 }
 
 func (c *Client) processDescribeFactsForSchema(ctx context.Context, schemaUID string) processDescribeFacts {

@@ -5,6 +5,26 @@ in [research.md](research.md), [parity.md](parity.md) and the per-area reports i
 
 The server uses the official [`github.com/modelcontextprotocol/go-sdk`](https://github.com/modelcontextprotocol/go-sdk) over stdio. The protocol tests in `cmd/creatio-mcp-go/main_test.go` establish progress-token correlation, response `_meta`, cancellation, and hidden-name dispatch.
 
+## A bug in one tool ends one call
+
+In Go a panic that nothing recovers ends the whole process, so a bug in one tool used to end the server and every
+other call with it. Now the call answers `internal error: …` and the server keeps running, as clio's server does
+after an exception in a tool.
+
+- `internal/panics` does the recovering. A `recover` sees only its own goroutine, so every goroutine starts with
+  `panics.Go`; one that somebody waits for hands its panic to the waiter. `TestEveryGoroutineStartsThroughGo`
+  fails on a plain `go` statement. It does not see `context.AfterFunc`, whose two callbacks here only cancel a
+  context and close a connection.
+- `cmd/creatio-mcp-go/crash_guard.go` writes the answer. For a tool that writes, it says that the effects of the
+  call are unknown. The text is redacted; the stack goes to stderr only. The Go SDK encodes an answer after the
+  guard has returned: a tool's answer has been encoded once by then (`structuredToolResult`), the list of prompts
+  has not.
+- What a call holds is released in a `defer`: a lock, the build reservation of an environment, a login other calls
+  wait for, the `running` record that `compile-status` and `restart-status` read.
+
+Go cannot recover from what it calls a fatal error: concurrent map writes, a stack over its limit, no memory left.
+Those still end the server.
+
 ## Tool contracts (T5)
 
 tools/list and `get-tool-contract` answer with clio's own data, not hand-written text. The baseline is clio

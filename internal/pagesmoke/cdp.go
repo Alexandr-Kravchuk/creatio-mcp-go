@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"sync"
 	"sync/atomic"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 // One Chrome DevTools Protocol session over the browser's DevTools pipe (clio's CdpSession over
@@ -89,7 +91,7 @@ type cdpSession struct {
 
 func newCdpSession(from io.ReadCloser, to io.WriteCloser) *cdpSession {
 	session := &cdpSession{from: from, to: to, pending: map[int64]*pendingCommand{}, loopDone: make(chan struct{})}
-	go session.receiveLoop()
+	panics.Go(session.receiveLoop)
 	return session
 }
 
@@ -176,19 +178,20 @@ func (s *cdpSession) send(ctx context.Context, method string, params any) (json.
 
 func (s *cdpSession) receiveLoop() {
 	defer close(s.loopDone)
-	reason := "the browser closed the DevTools connection"
+	reason := "the server stopped reading the DevTools connection after an internal error"
+	defer func() { s.close(reason) }() // also after a panic: the commands in flight wait for an answer
 	reader := &pipeMessageReader{from: s.from}
 	for {
 		message, err := reader.next()
 		if err != nil {
+			reason = "the browser closed the DevTools connection"
 			if !errors.Is(err, io.EOF) {
 				reason = "the DevTools connection failed: " + err.Error()
 			}
-			break
+			return
 		}
 		s.dispatch(message)
 	}
-	s.close(reason)
 }
 
 func (s *cdpSession) close(reason string) {

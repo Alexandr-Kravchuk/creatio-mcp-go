@@ -191,6 +191,7 @@ func newMCPServerWithHiddenTools(envs *environments, hostTools hiddenToolService
 		}
 	})
 	addCallGuards(server)
+	addCrashGuard(server)
 	return server
 }
 

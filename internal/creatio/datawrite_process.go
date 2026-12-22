@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 const (
@@ -243,12 +245,14 @@ func (c *Client) dataWriteLaunch(ctx context.Context, request *DataWriteProcessR
 	if request.Version != nil {
 		version = request.Version
 	}
-	go func() {
+	panics.Go(func() {
+		defer close(version.done)
 		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dataWriteVersionReadBudget)
 		defer cancel()
-		version.facts = c.processDescribeFactsForSchema(readCtx, signature.ProcessID)
-		close(version.done)
-	}()
+		version.facts = processDescribeSafely(func() processDescribeFacts {
+			return c.processDescribeFactsForSchema(readCtx, signature.ProcessID)
+		})
+	})
 	timeout := 24 * time.Hour * 365
 	if request.TimeoutSeconds > 0 {
 		timeout = time.Duration(math.Min(float64(request.TimeoutSeconds), float64(math.MaxInt32)/1000)) * time.Second

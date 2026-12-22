@@ -197,6 +197,7 @@ func pkgWriteRestart(ctx context.Context, target pkgWriteRestartTarget, waitRead
 	var accepted atomic.Bool
 	result, finished, err := runDetachedOperation(ctx, target.tool, pkgWriteResponseDeadline(),
 		func(ctx context.Context, _ func(string)) creatio.CommandResult {
+			defer restartOperations.failIfRunning(operation.ID, "") // a restart record keeps no messages
 			client, failure := target.resolve()
 			if failure != nil {
 				restartOperations.finishAs(operation.ID, failure.ExitCode, "requestfailed", nil)

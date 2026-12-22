@@ -35,6 +35,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 // pkgWriteWorkspace is WorkspacePathBuilder over a given current directory.
@@ -583,24 +585,12 @@ func (c *Client) pkgWriteDownloadInto(ctx context.Context, temporary string, inf
 	errs := make([]error, len(infos))
 	for index, info := range infos {
 		wait.Add(1)
-		go func() {
+		panics.Go(func() {
 			defer wait.Done()
-			archive := filepath.Join(temporary, info.archiveName+".gz")
-			log.line("Run download " + info.archiveName)
-			if err := c.pkgWriteDownloadFile(ctx, info.route, archive, info.requestData); err != nil {
-				errs[index] = err
-				return
+			if crash := panics.Try(func() { errs[index] = c.pkgWriteDownloadPackage(ctx, temporary, info, log) }); crash != nil {
+				errs[index] = crash
 			}
-			if err := pkgWriteCreateOrClear(info.destination); err != nil {
-				errs[index] = err
-				return
-			}
-			if err := pkgWriteUnpackGzip(archive, info.destination); err != nil {
-				errs[index] = err
-				return
-			}
-			_ = os.Remove(archive)
-		}()
+		})
 	}
 	wait.Wait()
 	var messages []string
@@ -612,6 +602,22 @@ func (c *Client) pkgWriteDownloadInto(ctx context.Context, temporary string, inf
 	if len(messages) > 0 {
 		return errors.New("One or more errors occurred. " + strings.Join(messages, " "))
 	}
+	return nil
+}
+
+func (c *Client) pkgWriteDownloadPackage(ctx context.Context, temporary string, info pkgWriteDownloadInfo, log *appWriteLog) error {
+	archive := filepath.Join(temporary, info.archiveName+".gz")
+	log.line("Run download " + info.archiveName)
+	if err := c.pkgWriteDownloadFile(ctx, info.route, archive, info.requestData); err != nil {
+		return err
+	}
+	if err := pkgWriteCreateOrClear(info.destination); err != nil {
+		return err
+	}
+	if err := pkgWriteUnpackGzip(archive, info.destination); err != nil {
+		return err
+	}
+	_ = os.Remove(archive)
 	return nil
 }
 
@@ -627,33 +633,39 @@ func (c *Client) pkgWriteDownloadDllsInto(ctx context.Context, temporary string,
 	var wait sync.WaitGroup
 	for _, info := range infos {
 		wait.Add(1)
-		go func() {
+		panics.Go(func() {
 			defer wait.Done()
-			if strings.TrimSuffix(info.archiveName, filepath.Ext(info.archiveName)) == "" {
-				log.warning("Packages name is empty, skip download " + c.serviceURL(info.route))
-				return
+			if crash := panics.Try(func() { c.pkgWriteDownloadDll(ctx, temporary, info, log) }); crash != nil {
+				log.warning(crash.Error() + pkgWriteNewLine())
 			}
-			archive := filepath.Join(temporary, info.archiveName)
-			if err := c.pkgWriteDownloadFile(ctx, info.route, archive, info.requestData); err != nil {
-				log.warning(err.Error() + pkgWriteNewLine())
-				return
-			}
-			if stat, err := os.Stat(archive); err == nil && stat.Size() == 0 {
-				log.warning(fmt.Sprintf("File: %s is empty", info.archiveName))
-			} else {
-				if err := os.MkdirAll(filepath.Dir(info.destination), 0o755); err != nil {
-					log.warning(err.Error() + pkgWriteNewLine())
-					return
-				}
-				log.info("Run download - OK: " + info.archiveName)
-				if err := pkgWriteCopyFile(archive, info.destination); err != nil {
-					log.warning(err.Error() + pkgWriteNewLine())
-				}
-			}
-			_ = os.Remove(archive)
-		}()
+		})
 	}
 	wait.Wait()
+}
+
+func (c *Client) pkgWriteDownloadDll(ctx context.Context, temporary string, info pkgWriteDownloadInfo, log *appWriteLog) {
+	if strings.TrimSuffix(info.archiveName, filepath.Ext(info.archiveName)) == "" {
+		log.warning("Packages name is empty, skip download " + c.serviceURL(info.route))
+		return
+	}
+	archive := filepath.Join(temporary, info.archiveName)
+	if err := c.pkgWriteDownloadFile(ctx, info.route, archive, info.requestData); err != nil {
+		log.warning(err.Error() + pkgWriteNewLine())
+		return
+	}
+	if stat, err := os.Stat(archive); err == nil && stat.Size() == 0 {
+		log.warning(fmt.Sprintf("File: %s is empty", info.archiveName))
+	} else {
+		if err := os.MkdirAll(filepath.Dir(info.destination), 0o755); err != nil {
+			log.warning(err.Error() + pkgWriteNewLine())
+			return
+		}
+		log.info("Run download - OK: " + info.archiveName)
+		if err := pkgWriteCopyFile(archive, info.destination); err != nil {
+			log.warning(err.Error() + pkgWriteNewLine())
+		}
+	}
+	_ = os.Remove(archive)
 }
 
 // pkgWriteCliogateCompatible is ClioGateway.IsCompatibleWith over the installed package list.

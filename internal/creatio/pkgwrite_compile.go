@@ -27,6 +27,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 const (
@@ -395,43 +397,49 @@ type pkgWriteActivity struct {
 	hasErrors    bool
 	stop         chan struct{}
 	done         chan struct{}
+	crash        *panics.Recovered // the panic that ended the watcher; read after done
 }
 
 func (c *Client) pkgWriteWatchActivity(ctx context.Context, cutoff string, onRow func(pkgWriteHistoryRow)) *pkgWriteActivity {
 	watcher := &pkgWriteActivity{seen: map[string]bool{}, stop: make(chan struct{}), done: make(chan struct{})}
-	go func() {
+	panics.Go(func() {
 		defer close(watcher.done)
-		failures := 0
-		for {
-			rows, err := c.pkgWriteHistory(ctx, cutoff, -1)
-			delay := pkgWriteCompileTimings.historyPoll
-			if err != nil {
-				failures++
-				// PollRetryPolicy.NextDelay: 1 s doubled per consecutive failure, at most 30 s.
-				delay = time.Duration(math.Min(float64(30*time.Second), float64(time.Second)*math.Pow(2, float64(failures-1))))
-			} else {
-				failures = 0
-				// The newest rows come first; report them oldest first.
-				for index := len(rows) - 1; index >= 0; index-- {
-					row := rows[index]
-					if row.createdText != "" && (cutoff == "" || row.CreatedOn.After(pkgWriteParseDate(cutoff))) {
-						cutoff = row.createdText
-					}
-					if watcher.observe(row) {
-						onRow(row)
-					}
+		watcher.crash = panics.Try(func() { c.pkgWriteFollowActivity(ctx, watcher, cutoff, onRow) })
+	})
+	return watcher
+}
+
+// pkgWriteFollowActivity reads the history until the watcher is stopped.
+func (c *Client) pkgWriteFollowActivity(ctx context.Context, watcher *pkgWriteActivity, cutoff string, onRow func(pkgWriteHistoryRow)) {
+	failures := 0
+	for {
+		rows, err := c.pkgWriteHistory(ctx, cutoff, -1)
+		delay := pkgWriteCompileTimings.historyPoll
+		if err != nil {
+			failures++
+			// PollRetryPolicy.NextDelay: 1 s doubled per consecutive failure, at most 30 s.
+			delay = time.Duration(math.Min(float64(30*time.Second), float64(time.Second)*math.Pow(2, float64(failures-1))))
+		} else {
+			failures = 0
+			// The newest rows come first; report them oldest first.
+			for index := len(rows) - 1; index >= 0; index-- {
+				row := rows[index]
+				if row.createdText != "" && (cutoff == "" || row.CreatedOn.After(pkgWriteParseDate(cutoff))) {
+					cutoff = row.createdText
+				}
+				if watcher.observe(row) {
+					onRow(row)
 				}
 			}
-			select {
-			case <-watcher.stop:
-				return
-			case <-ctx.Done():
-				return
-			case <-time.After(delay):
-			}
 		}
-	}()
-	return watcher
+		select {
+		case <-watcher.stop:
+			return
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+	}
 }
 
 func (w *pkgWriteActivity) observe(row pkgWriteHistoryRow) bool {
@@ -470,24 +478,27 @@ type pkgWriteReload struct {
 	reloadObserved                   bool
 	failures                         int
 	stop, done                       chan struct{}
+	crash                            *panics.Recovered // the panic that ended the watcher; read after done
 }
 
 func (c *Client) pkgWriteWatchReload(ctx context.Context) *pkgWriteReload {
 	watcher := &pkgWriteReload{stop: make(chan struct{}), done: make(chan struct{})}
 	probe := &http.Client{Transport: c.http.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	go func() {
+	panics.Go(func() {
 		defer close(watcher.done)
-		for {
-			watcher.record(c.pkgWriteReachable(ctx, probe))
-			select {
-			case <-watcher.stop:
-				return
-			case <-ctx.Done():
-				return
-			case <-time.After(pkgWriteCompileTimings.reloadProbeInterval):
+		watcher.crash = panics.Try(func() {
+			for {
+				watcher.record(c.pkgWriteReachable(ctx, probe))
+				select {
+				case <-watcher.stop:
+					return
+				case <-ctx.Done():
+					return
+				case <-time.After(pkgWriteCompileTimings.reloadProbeInterval):
+				}
 			}
-		}
-	}()
+		})
+	})
 	return watcher
 }
 
@@ -559,10 +570,15 @@ type pkgWriteAnswer struct {
 // pkgWriteSendBuild posts a build request once, on its own goroutine; the channel carries its outcome.
 func (c *Client) pkgWriteSendBuild(ctx context.Context, route, body string, timeout time.Duration) <-chan pkgWriteAnswer {
 	answers := make(chan pkgWriteAnswer, 1)
-	go func() {
-		text, err := c.dataWriteSendOnce(ctx, http.MethodPost, route, []byte(body), timeout)
-		answers <- pkgWriteAnswer{body: text, err: err}
-	}()
+	panics.Go(func() {
+		var answer pkgWriteAnswer
+		if crash := panics.Try(func() {
+			answer.body, answer.err = c.dataWriteSendOnce(ctx, http.MethodPost, route, []byte(body), timeout)
+		}); crash != nil {
+			answer.err = crash
+		}
+		answers <- answer
+	})
 	return answers
 }
 
@@ -590,6 +606,7 @@ func (c *Client) pkgWriteCompileAll(ctx context.Context, log *appWriteLog) int {
 	completion, answer := pkgWriteKeepWaiting, (*pkgWriteAnswer)(nil)
 	reloadReported := false
 	deadline := started.Add(timings.fullTimeout)
+	var crash *panics.Recovered
 	for {
 		if answer == nil {
 			select {
@@ -607,6 +624,13 @@ func (c *Client) pkgWriteCompileAll(ctx context.Context, log *appWriteLog) int {
 		}
 		completion = pkgWriteDecide(answer != nil && answer.err == nil, answer != nil, records, reloadObserved, reachable,
 			everReachable, lastActivity, started, time.Now())
+		if completion == pkgWriteResponseReceived {
+			break
+		}
+		// Every other verdict rests on the watchers: without one it could be wrong, or awaited until the deadline.
+		if crash = pkgWriteWatcherCrash(activity, reload); crash != nil {
+			break
+		}
 		if completion != pkgWriteKeepWaiting || !time.Now().Before(deadline) || ctx.Err() != nil {
 			break
 		}
@@ -618,6 +642,11 @@ func (c *Client) pkgWriteCompileAll(ctx context.Context, log *appWriteLog) int {
 	cancelRequest()
 	activity.close()
 	reload.close()
+	if crash != nil {
+		log.error("Following the compilation ended with an " + crash.Error() + ". The build may still be running on the " +
+			"environment; check `clio last-compilation-log` before starting another one.")
+		return 1
+	}
 
 	success := false
 	switch completion {
@@ -645,6 +674,23 @@ func (c *Client) pkgWriteCompileAll(ctx context.Context, log *appWriteLog) int {
 	log.info(fmt.Sprintf("Compilation finished in %02d:%02d:%02d", int(elapsed.Hours())%24, int(elapsed.Minutes())%60, int(elapsed.Seconds())%60))
 	log.line(pkgWriteCompileSeparator)
 	return 0
+}
+
+// pkgWriteWatcherCrash is the panic that ended a watcher early, or nil.
+func pkgWriteWatcherCrash(activity *pkgWriteActivity, reload *pkgWriteReload) *panics.Recovered {
+	select {
+	case <-activity.done:
+		if activity.crash != nil {
+			return activity.crash
+		}
+	default:
+	}
+	select {
+	case <-reload.done:
+		return reload.crash
+	default:
+		return nil
+	}
 }
 
 // pkgWriteProceedResponse is CompileConfigurationCommand.ProceedResponse.
@@ -767,26 +813,34 @@ func pkgWriteIsErrorRow(row pkgWriteHistoryRow) bool {
 }
 
 func (p *pkgWritePackageProgress) observe(row pkgWriteHistoryRow, log *appWriteLog) {
-	p.mu.Lock()
-	if p.seen[row.ID] {
-		p.mu.Unlock()
+	added, failed := p.add(row)
+	if !added {
 		return
 	}
-	p.seen[row.ID] = true
-	now := time.Now()
-	p.lastActivity, p.lastProject = &now, row.ProjectName
-	p.slowest = max(p.slowest, row.Duration)
-	failed := pkgWriteIsErrorRow(row)
-	if failed {
-		p.hasErrors, p.errorDetails = true, row.ErrorsWarnings
-		p.diagnostics = append(p.diagnostics, pkgWriteHistoryDiagnostics(row.ErrorsWarnings)...)
-	}
-	p.mu.Unlock()
 	outcome := "succeeded"
 	if failed {
 		outcome = "failed"
 	}
 	log.info(fmt.Sprintf("Compilation history: %s built in %d s, %s", row.ProjectName, row.Duration, outcome))
+}
+
+// add takes a row into account once and reports whether it is new and whether it is a failed build.
+func (p *pkgWritePackageProgress) add(row pkgWriteHistoryRow) (added, failed bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.seen[row.ID] {
+		return false, false
+	}
+	p.seen[row.ID] = true
+	now := time.Now()
+	p.lastActivity, p.lastProject = &now, row.ProjectName
+	p.slowest = max(p.slowest, row.Duration)
+	failed = pkgWriteIsErrorRow(row)
+	if failed {
+		p.hasErrors, p.errorDetails = true, row.ErrorsWarnings
+		p.diagnostics = append(p.diagnostics, pkgWriteHistoryDiagnostics(row.ErrorsWarnings)...)
+	}
+	return true, failed
 }
 
 type pkgWritePackageSnapshot struct {
@@ -871,7 +925,11 @@ func (c *Client) pkgWriteRebuildPackage(ctx context.Context, log *appWriteLog, p
 	defer stopMonitoring()
 	answers := c.pkgWriteSendBuild(monitorCtx, pkgWriteRebuildPackageRoute, `{ "packageName":"`+packageName+`" }`, timings.fullTimeout)
 	pollFault := make(chan error, 1)
-	go c.pkgWritePollHistory(monitorCtx, cutoff, progress, log, pollFault)
+	panics.Go(func() {
+		if crash := panics.Try(func() { c.pkgWritePollHistory(monitorCtx, cutoff, progress, log, pollFault) }); crash != nil {
+			pollFault <- pkgWritePollFailure{crash}
+		}
+	})
 
 	var answer *pkgWriteAnswer
 	var answeredAt *time.Time

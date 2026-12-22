@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/creatio"
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/redact"
 )
 
@@ -100,6 +101,7 @@ func (c *progressChannel) send(message string) {
 // runLongOperation runs work with stage progress and a heartbeat. finished is false when deadline (0: the
 // default) passed first: the work keeps running on a context of its own and the caller answers in-progress.
 // err is the caller's context error when the call was cancelled first; the work's context is then cancelled.
+// A panic of the work is raised here while the call still waits; later it is only logged.
 func runLongOperation[T any](ctx context.Context, name string, deadline time.Duration,
 	work func(ctx context.Context, stage func(string)) T) (result T, finished bool, err error) {
 	return superviseOperation(ctx, name, deadline, true, work)
@@ -122,21 +124,29 @@ func superviseOperation[T any](ctx context.Context, name string, deadline time.D
 	// The work outlives the call when the deadline passes, so it must not inherit the call's cancellation;
 	// a cancellation that arrives while the call still waits is forwarded below when it is to stop the work.
 	workCtx, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
-	done := make(chan T, 1)
-	go func() {
+	type outcome struct {
+		result T
+		crash  *panics.Recovered
+	}
+	done := make(chan outcome, 1)
+	panics.Go(func() {
 		defer cancelWork()
-		done <- work(workCtx, channel.send)
-	}()
+		var ended outcome
+		ended.crash = panics.Try(func() { ended.result = work(workCtx, channel.send) })
+		done <- ended
+	})
 	stopHeartbeat := make(chan struct{})
 	defer close(stopHeartbeat)
 	if channel.report != nil {
-		go heartbeat(channel, name, durationFromEnv("CLIO_MCP_HEARTBEAT_INTERVAL_SECONDS", defaultHeartbeatInterval), stopHeartbeat)
+		interval := durationFromEnv("CLIO_MCP_HEARTBEAT_INTERVAL_SECONDS", defaultHeartbeatInterval)
+		panics.Go(func() { heartbeat(channel, name, interval, stopHeartbeat) })
 	}
 	timer := time.NewTimer(deadline)
 	defer timer.Stop()
 	select {
-	case result = <-done:
-		return result, true, nil
+	case ended := <-done:
+		ended.crash.Repanic()
+		return ended.result, true, nil
 	case <-timer.C:
 		return result, false, nil
 	case <-ctx.Done():
@@ -154,11 +164,11 @@ func startHeartbeat(progress func(float64, float64, string) error, name string) 
 		return func() {}
 	}
 	quit, done := make(chan struct{}), make(chan struct{})
-	go func() {
+	panics.Go(func() {
 		defer close(done)
 		heartbeat(&progressChannel{report: progress}, name,
 			durationFromEnv("CLIO_MCP_HEARTBEAT_INTERVAL_SECONDS", defaultHeartbeatInterval), quit)
-	}()
+	})
 	return func() { close(quit); <-done }
 }
 
@@ -272,6 +282,18 @@ func (s *operationStore) finishAs(id string, exitCode int, status string, messag
 		record.MessageTail = redact.All(tail)
 	}
 	return *record
+}
+
+// failIfRunning closes a record that its work left running, which only a panic does: a running record is never
+// evicted, and the status tool would report it for good. The work defers it.
+func (s *operationStore) failIfRunning(id, message string) {
+	s.mu.Lock()
+	record, ok := s.byID[id]
+	abandoned := ok && s.running(record)
+	s.mu.Unlock()
+	if abandoned {
+		s.finish(id, 1, []creatio.LogMessage{{MessageType: "Error", Value: message}})
+	}
 }
 
 // lookup returns the tenant's latest operation, or the one with the given id when it belongs to the tenant.

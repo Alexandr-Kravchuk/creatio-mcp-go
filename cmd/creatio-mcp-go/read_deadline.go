@@ -14,6 +14,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -45,14 +46,16 @@ func withReadDeadline(ctx context.Context, tool string,
 	type outcome struct {
 		result *mcp.CallToolResult
 		err    error
+		crash  *panics.Recovered
 	}
 	workCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan outcome, 1)
-	go func() {
-		result, err := work(workCtx)
-		done <- outcome{result, err}
-	}()
+	panics.Go(func() {
+		var finished outcome
+		finished.crash = panics.Try(func() { finished.result, finished.err = work(workCtx) })
+		done <- finished
+	})
 	deadline, expired := durationFromEnv(readDeadlineVariable, defaultReadDeadline), readTimeoutResult
 	if workerBudgetTools[tool] {
 		deadline, expired = durationUpTo(workerBudgetVariable, 3600, defaultReadDeadline), workerBudgetResult
@@ -61,6 +64,7 @@ func withReadDeadline(ctx context.Context, tool string,
 	defer timer.Stop()
 	select {
 	case finished := <-done:
+		finished.crash.Repanic()
 		return finished.result, finished.err
 	case <-timer.C:
 	}

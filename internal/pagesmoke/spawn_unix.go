@@ -8,6 +8,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 // spawnPipeBrowser starts the browser with its file descriptors 3 and 4 the two ends of a private DevTools pipe
@@ -56,10 +58,10 @@ func (l *childLifetime) startWait() {
 		return
 	}
 	l.waiting = true
-	go func() {
+	panics.Go(func() {
+		defer close(l.done)
 		_ = l.command.Wait()
-		close(l.done)
-	}()
+	})
 }
 
 func (l *childLifetime) reaped() bool {

@@ -25,6 +25,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 // CommandLog receives a command's execution-log messages in clio's order (workspace.Log implements it).
@@ -202,9 +204,11 @@ func (c *Client) workspaceSyncInstallWithLog(ctx context.Context, fileName, code
 	listenCtx, stop := context.WithCancel(ctx)
 	listened := initial
 	done := make(chan struct{})
-	go func() {
+	panics.Go(func() {
 		defer close(done)
 		current := initial
+		// Also after a panic: what was not followed is then logged when the installation ends.
+		defer func() { listened = current }()
 		for listenCtx.Err() == nil {
 			complete := c.appWriteInstallLog(listenCtx)
 			if output := appWriteLogDiff(current, complete); strings.TrimSpace(output) != "" {
@@ -213,8 +217,7 @@ func (c *Client) workspaceSyncInstallWithLog(ctx context.Context, fileName, code
 			}
 			appWriteSleep(listenCtx, appWriteInstallTimings.logInterval)
 		}
-		listened = current
-	}()
+	})
 	body, _ := json.Marshal(workspaceSyncInstallRequest{Name: code, Code: code, ZipPackageName: fileName})
 	payload, err := c.workspaceSyncPost(ctx, "ServiceModel/AppInstallerService.svc/InstallAppFromFile", string(body),
 		appWriteInstallTimings.installTimeout)

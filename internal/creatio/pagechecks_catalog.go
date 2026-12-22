@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"sync"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 // pageCheckComponentCatalog loads the registry get-component-info reads. A platform version clio cannot read
@@ -49,13 +51,15 @@ type pageCheckMobileCatalogs struct {
 func pageRuleMobileCatalogs(ctx context.Context, platformVersion string) (pageCheckMobileCatalogs, error) {
 	var web *componentInfoCatalog
 	var webErr error
+	var crash *panics.Recovered
 	loaded := make(chan struct{})
-	go func() {
+	panics.Go(func() {
 		defer close(loaded)
-		web, webErr = pageCheckComponentCatalog(ctx, componentInfoWebFlavor, platformVersion)
-	}()
+		crash = panics.Try(func() { web, webErr = pageCheckComponentCatalog(ctx, componentInfoWebFlavor, platformVersion) })
+	})
 	mobile, err := pageCheckComponentCatalog(ctx, componentInfoMobileFlavor, platformVersion)
 	<-loaded
+	crash.Repanic()
 	if err == nil {
 		err = webErr
 	}

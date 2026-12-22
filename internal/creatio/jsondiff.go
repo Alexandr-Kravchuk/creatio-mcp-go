@@ -25,6 +25,8 @@ type applierFault struct {
 	diff    bool
 }
 
+func (f applierFault) Error() string { return f.message }
+
 func diffFault(format string, args ...any) {
 	panic(applierFault{message: fmt.Sprintf(format, args...), diff: true})
 }

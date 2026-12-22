@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 const (
@@ -238,9 +240,11 @@ func (c *Client) pkgWriteInstallWithLog(ctx context.Context, fileName string, lo
 	listenCtx, stop := context.WithCancel(ctx)
 	var listened string
 	done := make(chan struct{})
-	go func() {
+	panics.Go(func() {
 		defer close(done)
 		current := initial
+		// Also after a panic: what was not followed is then logged when the installation ends.
+		defer func() { listened = current }()
 		for listenCtx.Err() == nil {
 			complete := c.appWriteInstallLog(listenCtx)
 			if output := appWriteLogDiff(current, complete); strings.TrimSpace(output) != "" {
@@ -249,8 +253,7 @@ func (c *Client) pkgWriteInstallWithLog(ctx context.Context, fileName string, lo
 			}
 			appWriteSleep(listenCtx, appWriteInstallTimings.logInterval)
 		}
-		listened = current
-	}()
+	})
 	body, _ := json.Marshal(fileName)
 	payload, err := c.callService(ctx, serviceCall{Route: "ServiceModel/PackageInstallerService.svc/InstallPackage", Body: body,
 		Timeout: appWriteInstallTimings.installTimeout, Label: "PackageInstallerService"})

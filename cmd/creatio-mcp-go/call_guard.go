@@ -10,7 +10,7 @@ package main
 //   - a tool that takes one "args" record is refused when the record is missing, instead of running with
 //     default values.
 //
-// The outermost middleware also carries the session to the tools, for the log lines clio forwards to the
+// The middleware also carries the session to the tools, for the log lines clio forwards to the
 // client (notifications/message).
 
 import (
@@ -171,7 +171,7 @@ func missingArgs(envs *environments, name string, args map[string]any, viaExecut
 	return nil
 }
 
-// callInfo is what the outermost middleware knows about a tools/call and a tool may need.
+// callInfo is what the call guards know about a tools/call and a tool may need.
 type callInfo struct {
 	session   *mcp.ServerSession
 	requested string // the name the caller used, which may be an old one
@@ -184,7 +184,7 @@ func callInfoFrom(ctx context.Context) callInfo {
 	return info
 }
 
-// addCallGuards registers the outermost middleware; newServer calls it after every other one.
+// addCallGuards registers the middleware that runs before every other one except the crash guard.
 func addCallGuards(server *mcp.Server) {
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {

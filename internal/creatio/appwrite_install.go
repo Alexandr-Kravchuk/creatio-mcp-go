@@ -27,6 +27,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 // AppInstallRequest is clio's InstallApplicationOptions plus what the installer reads from the environment.
@@ -429,9 +431,11 @@ func (c *Client) appWriteInstallWithLog(ctx context.Context, fileName, code stri
 	listenCtx, stop := context.WithCancel(ctx)
 	var listened string
 	done := make(chan struct{})
-	go func() {
+	panics.Go(func() {
 		defer close(done)
 		current := initial
+		// Also after a panic: what was not followed is then logged when the installation ends.
+		defer func() { listened = current }()
 		for listenCtx.Err() == nil {
 			complete := c.appWriteInstallLog(listenCtx)
 			if output := appWriteLogDiff(current, complete); strings.TrimSpace(output) != "" {
@@ -443,8 +447,7 @@ func (c *Client) appWriteInstallWithLog(ctx context.Context, fileName, code stri
 			}
 			appWriteSleep(listenCtx, appWriteInstallTimings.logInterval)
 		}
-		listened = current
-	}()
+	})
 	body := map[string]any{"Name": code, "Code": code, "ZipPackageName": fileName, "LastUpdateString": 0}
 	if request.CheckCompilationErrors != nil {
 		body["CheckCompilationErrors"] = *request.CheckCompilationErrors

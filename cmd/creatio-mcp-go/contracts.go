@@ -15,6 +15,7 @@ import (
 
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/cliocontract"
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/creatio"
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/redact"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -505,7 +506,7 @@ func residentHandler(envs *environments, hostTools hiddenToolServices) mcp.ToolH
 // callHiddenTool is the one path every call of a served tool takes, directly by its own name (in either of
 // clio's argument shapes) or through clio-run / clio-run-destructive. A direct call to a tool that is not
 // read-only answers confirmation-required without running it, and a call without the tool's "args" is refused
-// (call_guard.go); a raised failure is redacted and reported as clio's dispatcher reports it ("Error: tool '…'
+// (call_guard.go); a raised failure, a panic included (crash_guard.go), is redacted and reported as clio's dispatcher reports it ("Error: tool '…'
 // failed: "), or with the caller's prefix for a direct call of a tool in clio's tools/list; a failed result is
 // redacted (failure_redaction.go); an executor call records what it dispatched in _meta, and a direct call to
 // a tool absent from clio's tools/list is told about the executor.
@@ -522,9 +523,16 @@ func callHiddenTool(ctx context.Context, envs *environments, hostTools hiddenToo
 	if !viaExecutor && isHiddenTool(name) && requiresConfirmation(name) {
 		return confirmationRequired(requested, name, args)
 	}
-	result, err := withReadDeadline(ctx, name, func(ctx context.Context) (*mcp.CallToolResult, error) {
-		return runServedTool(ctx, envs, hostTools, name, args, progress, viaExecutor)
+	var result *mcp.CallToolResult
+	var err error
+	crash := panics.Try(func() {
+		result, err = withReadDeadline(ctx, name, func(ctx context.Context) (*mcp.CallToolResult, error) {
+			return runServedTool(ctx, envs, hostTools, name, args, progress, viaExecutor)
+		})
 	})
+	if crash != nil {
+		err = crashError(name, crash)
+	}
 	if err != nil {
 		if viaExecutor || !isClioResident(name) {
 			spelled := name

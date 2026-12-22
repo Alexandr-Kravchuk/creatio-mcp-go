@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 const (
@@ -133,7 +135,7 @@ func (f *Flusher) TryScheduleFlush() {
 	f.running = true
 	f.pending.Add(1)
 	f.gate.Unlock()
-	go func() {
+	panics.Go(func() {
 		defer func() {
 			f.gate.Lock()
 			f.running = false
@@ -143,7 +145,7 @@ func (f *Flusher) TryScheduleFlush() {
 		ctx, cancel := context.WithTimeout(context.Background(), flushRunTimeout)
 		defer cancel()
 		f.Flush(ctx)
-	}()
+	})
 }
 
 // Drain waits for a running flush (tests and shutdown).

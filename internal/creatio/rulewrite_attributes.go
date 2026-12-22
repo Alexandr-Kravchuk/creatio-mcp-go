@@ -12,6 +12,8 @@ import (
 // conversion or a remote call it makes on the way). It is recovered per rule and becomes that rule's error.
 type ruleWriteFault struct{ message string }
 
+func (f ruleWriteFault) Error() string { return f.message }
+
 func ruleWriteFail(format string, args ...any) {
 	if len(args) == 0 {
 		panic(ruleWriteFault{message: format})

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/creatio"
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -207,15 +208,13 @@ func readCompileHistory(ctx context.Context, envs *environments, name string) (*
 		err     error
 	}
 	done := make(chan outcome, 1)
-	go func() {
-		defer func() {
-			if recover() != nil {
-				done <- outcome{err: errors.New("history read failed")}
-			}
-		}()
-		reading, err := reader(bounded, client)
-		done <- outcome{reading, err}
-	}()
+	panics.Go(func() {
+		var read outcome
+		if crash := panics.Try(func() { read.reading, read.err = reader(bounded, client) }); crash != nil {
+			read.err = crash
+		}
+		done <- read
+	})
 	select {
 	case result := <-done:
 		if result.err != nil || result.reading == nil {

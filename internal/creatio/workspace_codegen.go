@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 const (
@@ -200,7 +202,7 @@ func (c *Client) populateRuntimeSchemas(ctx context.Context, schemas []*ModelSch
 	var group sync.WaitGroup
 	for worker := 0; worker < modelParallelism; worker++ {
 		group.Add(1)
-		go func() {
+		panics.Go(func() {
 			defer group.Done()
 			for {
 				mu.Lock()
@@ -212,7 +214,11 @@ func (c *Client) populateRuntimeSchemas(ctx context.Context, schemas []*ModelSch
 				next++
 				started[index] = true
 				mu.Unlock()
-				line, err := c.runtimeSchema(ctx, schemas[index], culture)
+				var line string
+				var err error
+				if crash := panics.Try(func() { line, err = c.runtimeSchema(ctx, schemas[index], culture) }); crash != nil {
+					err = crash
+				}
 				mu.Lock()
 				outcomes[index] = outcome{line: line, err: err}
 				if err != nil {
@@ -220,7 +226,7 @@ func (c *Client) populateRuntimeSchemas(ctx context.Context, schemas []*ModelSch
 				}
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	group.Wait()
 	lines := []LogMessage{}

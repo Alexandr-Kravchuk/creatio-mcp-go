@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 const (
@@ -110,7 +112,7 @@ func (c *Client) processWriteFactsWithin(ctx context.Context, budget time.Durati
 	read func(context.Context) processDescribeFacts) processDescribeFacts {
 	readCtx, cancel := context.WithCancel(ctx)
 	answer := make(chan processDescribeFacts, 1)
-	go func() { answer <- read(readCtx) }()
+	panics.Go(func() { answer <- processDescribeSafely(func() processDescribeFacts { return read(readCtx) }) })
 	timer := time.NewTimer(budget)
 	defer timer.Stop()
 	select {

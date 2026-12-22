@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 const (
@@ -98,10 +100,10 @@ func (l *handleLifetime) startWait() {
 		return
 	}
 	l.waiting = true
-	go func() {
+	panics.Go(func() {
+		defer close(l.done)
 		_ = l.command.Wait()
-		close(l.done)
-	}()
+	})
 }
 
 func (l *handleLifetime) waitForExit(timeout time.Duration) bool {

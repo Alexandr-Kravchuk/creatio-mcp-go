@@ -10,6 +10,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/creatio"
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/redact"
 )
 
@@ -166,7 +167,7 @@ func (r *Runner) check(ctx context.Context, budgetEnd time.Time, request Request
 	defer browser.dispose()
 	page := browser.page
 	page.onEvent(events.onEvent)
-	events.dialogOpened = func() { go dismissNativeDialog(page) }
+	events.dialogOpened = func() { panics.Go(func() { dismissNativeDialog(page) }) }
 	frameID, err := r.openPage(ctx, page, cookies, address)
 	if err != nil {
 		return err

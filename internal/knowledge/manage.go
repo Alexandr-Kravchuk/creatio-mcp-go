@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/redact"
 )
 
@@ -250,20 +251,24 @@ func (m *Manager) executeLifecycle(ctx context.Context, alias *string, mode sele
 				break
 			}
 			wait.Add(1)
-			go func(index int) {
+			panics.Go(func() {
 				defer wait.Done()
 				defer func() { <-gate }()
 				remaining := batchDeadline - time.Since(started)
 				if remaining <= 0 {
 					return
 				}
-				result, err := operation(batchCtx, store, selected[index], min(operationDeadline, remaining))
-				if err != nil {
-					errs[index] = err
-					return
+				if crash := panics.Try(func() {
+					result, err := operation(batchCtx, store, selected[index], min(operationDeadline, remaining))
+					if err != nil {
+						errs[index] = err
+						return
+					}
+					results[index] = &result
+				}); crash != nil {
+					errs[index] = crash
 				}
-				results[index] = &result
-			}(index)
+			})
 		}
 		wait.Wait()
 	}

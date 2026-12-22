@@ -51,6 +51,9 @@ type authFlight struct {
 	err  error
 }
 
+// errLoginCrashed is what the calls waiting for a login read when a panic ended it.
+var errLoginCrashed = errors.New("the login ended with an internal error")
+
 // NewClient creates a client with isolated authentication state.
 func NewClient(config Config) (*Client, error) {
 	return &Client{config: config, http: &http.Client{Timeout: 45 * time.Second}}, nil
@@ -369,41 +372,52 @@ func (c *Client) currentSession(ctx context.Context) (*authSession, error) {
 		flight := &authFlight{done: make(chan struct{})}
 		c.authFlight = flight
 		c.authMu.Unlock()
+		return c.runLogin(loginCtx, flight)
+	}
+}
 
-		var session *authSession
-		var err error
-		if c.config.AccessToken != "" {
-			// A bearer token stored in clio's settings is used as is; nothing can refresh it.
-			session = &authSession{token: c.config.AccessToken}
-		} else if c.config.ClientID != "" {
-			session, err = c.acquireToken(loginCtx)
-		} else {
-			session, err = c.formsSession(loginCtx)
-		}
-		switch {
-		case loginCtx.Err() != nil && err == nil:
-			err = loginFailure(loginCtx, loginCtx.Err())
-		case loginCtx.Err() != nil && isTransportError(err):
-			err = loginFailure(loginCtx, err)
-		}
-
+// runLogin logs in and lands flight, also when a panic ends the login: a flight left in the air would keep every
+// later call of this connection waiting for loginTimeout.
+func (c *Client) runLogin(loginCtx context.Context, flight *authFlight) (*authSession, error) {
+	var session *authSession
+	err := errLoginCrashed
+	defer func() {
 		c.authMu.Lock()
-		if err == nil {
-			c.generation++
-			session.generation = c.generation
-			c.session = cloneAuthSession(session)
-		}
+		defer c.authMu.Unlock()
 		flight.err = err
 		if c.authFlight == flight {
 			c.authFlight = nil
 		}
 		close(flight.done)
-		c.authMu.Unlock()
-		if err != nil {
-			return nil, err
-		}
-		return cloneAuthSession(session), nil
+	}()
+	session, err = c.logIn(loginCtx)
+	if err != nil {
+		return nil, err
 	}
+	c.authMu.Lock()
+	defer c.authMu.Unlock()
+	c.generation++
+	session.generation = c.generation
+	c.session = cloneAuthSession(session)
+	return cloneAuthSession(session), nil
+}
+
+func (c *Client) logIn(loginCtx context.Context) (session *authSession, err error) {
+	if c.config.AccessToken != "" {
+		// A bearer token stored in clio's settings is used as is; nothing can refresh it.
+		session = &authSession{token: c.config.AccessToken}
+	} else if c.config.ClientID != "" {
+		session, err = c.acquireToken(loginCtx)
+	} else {
+		session, err = c.formsSession(loginCtx)
+	}
+	switch {
+	case loginCtx.Err() != nil && err == nil:
+		err = loginFailure(loginCtx, loginCtx.Err())
+	case loginCtx.Err() != nil && isTransportError(err):
+		err = loginFailure(loginCtx, err)
+	}
+	return session, err
 }
 
 func (session *authSession) valid(now time.Time) bool {

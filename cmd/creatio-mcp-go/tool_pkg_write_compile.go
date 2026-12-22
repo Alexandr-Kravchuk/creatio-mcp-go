@@ -210,6 +210,9 @@ func invokePkgWriteCompile(ctx context.Context, envs *environments, args map[str
 	result, finished, err := runDetachedOperation(ctx, "compile-creatio", pkgWriteResponseDeadline(),
 		func(ctx context.Context, _ func(string)) creatio.CommandResult {
 			defer pkgWriteReleaseBuild(tenantKey)
+			defer compileOperations.failIfRunning(operation.ID, "The call ended with an internal error of this MCP server, so "+
+				"nothing followed the build to its end. It may still be running on the environment: check "+
+				"last-compilation-log before you compile again.")
 			var answer creatio.CommandResult
 			client, failure, resolveErr := pkgWriteNamedEnvironment(envs, "compile-creatio", name)
 			switch {

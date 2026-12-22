@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/panics"
 )
 
 const (
@@ -184,13 +186,13 @@ func componentInfoScheduleRefresh(flavor componentInfoFlavor, version string) {
 		return
 	}
 	componentInfoBackground.Add(1)
-	go func() {
+	panics.Go(func() {
 		defer componentInfoBackground.Done()
 		defer mutex.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), componentInfoBackgroundTimeout)
 		defer cancel()
 		componentInfoFetchRegistryCDN(ctx, flavor, version)
-	}()
+	})
 }
 
 func componentInfoFetchRegistryCDN(ctx context.Context, flavor componentInfoFlavor, version string) []byte {
