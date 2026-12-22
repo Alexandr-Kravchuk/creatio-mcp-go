@@ -166,7 +166,7 @@ Known differences, each with its reason:
 - A reader reports an activation marker that lags the library's accepted sequence instead of reconciling it
   (clio rewrites `current.json` and prunes generations on any command; a reader must not). The write tools
   reconcile it under clio's locks, as clio does.
-- Telemetry's `clio_version` names this server's build; served-content attributes are not emitted.
+- Telemetry's `clio_version` names this server's build.
 - clio 8.1.0.142's Cursor toolkit install copies plugin-runtime directories through an inverted filter (a clio
   defect); it is reproduced for parity.
 - clio binds a bool prompt argument only from a JSON boolean, which the Go SDK's string-typed prompt

@@ -54,7 +54,7 @@ var RegistrationTransport = registrationTransport()
 
 type registrationSession struct {
 	client *http.Client
-	csrf   string
+	csrf   *http.Cookie
 	bearer string
 }
 
@@ -99,11 +99,7 @@ func registrationLogin(ctx context.Context, target RegistrationTarget, timeout t
 	}
 	session := &registrationSession{client: client}
 	if parsed, err := url.Parse(base + "/"); err == nil {
-		for _, cookie := range jar.Cookies(parsed) {
-			if strings.EqualFold(cookie.Name, "BPMCSRF") {
-				session.csrf = cookie.Value
-			}
-		}
+		session.csrf = csrfCookie(jar.Cookies(parsed))
 	}
 	return session, nil
 }

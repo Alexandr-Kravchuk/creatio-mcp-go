@@ -75,9 +75,6 @@ func TestMobileGuideRefusalsMatchClio(t *testing.T) {
 				}
 				params = &mcp.CallToolParams{Name: "clio-run", Arguments: inner}
 			} else {
-				if index := strings.LastIndex(expected, "\n[clio] "); index >= 0 {
-					expected = expected[:index]
-				}
 				params = &mcp.CallToolParams{Name: mobileGuideTool, Arguments: map[string]any{"args": tc.args}}
 			}
 			result, err := session.CallTool(context.Background(), params)

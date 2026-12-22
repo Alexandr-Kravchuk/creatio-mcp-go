@@ -25,7 +25,7 @@ func TestMergeCreatioArtifactIsResidentAndStrict(t *testing.T) {
 		}
 	}
 	refused, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "merge-creatio-artifact",
-		Arguments: map[string]any{"environment-name": "dev", "artifact-path": "a.cs", "base-content": "a", "ours-content": "b", "theirs-content": "c"}})
+		Arguments: map[string]any{"args": map[string]any{"environment-name": "dev", "artifact-path": "a.cs", "base-content": "a", "ours-content": "b", "theirs-content": "c"}}})
 	if err != nil || !refused.IsError || !strings.HasPrefix(refused.Content[0].(*mcp.TextContent).Text, "invalid-parameter-type: argument 'args'") {
 		t.Fatalf("refused %#v %v", refused, err)
 	}

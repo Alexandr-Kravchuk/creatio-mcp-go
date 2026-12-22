@@ -25,17 +25,19 @@ type PackageFilesResult struct {
 	Error       string   `json:"error,omitempty"`
 }
 
+// PackageFileResult is clio's PackageFileResponse. A content that was not read is absent, not "": an empty
+// string is the content of an empty file.
 type PackageFileResult struct {
-	Success              bool   `json:"success"`
-	PackageName          string `json:"package-name,omitempty"`
-	FilePath             string `json:"file-path,omitempty"`
-	Content              string `json:"content"`
-	ContentLength        int    `json:"content-length"`
-	ProjectFilePath      string `json:"project-file-path"`
-	ProjectContent       string `json:"project-content"`
-	ProjectContentLength int    `json:"project-content-length"`
-	ProjectError         string `json:"project-error,omitempty"`
-	Error                string `json:"error,omitempty"`
+	Success              bool    `json:"success"`
+	PackageName          string  `json:"package-name,omitempty"`
+	FilePath             string  `json:"file-path,omitempty"`
+	Content              *string `json:"content,omitempty"`
+	ContentLength        int     `json:"content-length"`
+	ProjectFilePath      string  `json:"project-file-path,omitempty"`
+	ProjectContent       *string `json:"project-content,omitempty"`
+	ProjectContentLength int     `json:"project-content-length"`
+	ProjectError         string  `json:"project-error,omitempty"`
+	Error                string  `json:"error,omitempty"`
 }
 
 // ListPackageFiles calls the read-only ClioGate file inventory endpoint. ClioGate
@@ -43,16 +45,16 @@ type PackageFileResult struct {
 func (c *Client) ListPackageFiles(ctx context.Context, packageName string) PackageFilesResult {
 	packageName = strings.TrimSpace(packageName)
 	if packageName == "" {
-		return PackageFilesResult{Error: "package-name is required and cannot be empty."}
+		return PackageFilesResult{Files: []string{}, Error: "package-name is required and cannot be empty."}
 	}
 	query := url.Values{"packageName": {packageName}}
 	response, err := c.getClioGateJSON(ctx, "rest/CreatioApiGateway/GetPackageFilesDirectoryContent", query, 45*time.Second, maxResponseBytes)
 	if err != nil {
-		return PackageFilesResult{Error: err.Error()}
+		return PackageFilesResult{Files: []string{}, Error: err.Error()}
 	}
 	var files []string
 	if err := json.Unmarshal(response, &files); err != nil {
-		return PackageFilesResult{Error: fmt.Sprintf("ClioGate returned an invalid package file list: %v", err)}
+		return PackageFilesResult{Files: []string{}, Error: fmt.Sprintf("ClioGate returned an invalid package file list: %v", err)}
 	}
 	for i := range files {
 		files[i] = strings.TrimLeft(strings.ReplaceAll(files[i], `\`, "/"), "/")
@@ -82,20 +84,19 @@ func (c *Client) GetPackageFile(ctx context.Context, packageName, filePath strin
 		return PackageFileResult{Error: err.Error()}
 	}
 	projectPath := packageName + ".csproj"
+	result := PackageFileResult{
+		Success: true, PackageName: packageName, FilePath: filePath, Content: &content,
+		ContentLength: utf16Length(content), ProjectFilePath: projectPath,
+	}
 	projectContent := content
-	var projectError string
 	if !strings.EqualFold(filePath, projectPath) {
-		projectContent, err = c.readPackageFile(ctx, packageName, projectPath)
-		if err != nil {
-			projectContent = ""
-			projectError = fmt.Sprintf("The generated project '%s' is unavailable: %v", projectPath, err)
+		if projectContent, err = c.readPackageFile(ctx, packageName, projectPath); err != nil {
+			result.ProjectError = fmt.Sprintf("The generated project '%s' is unavailable: %v", projectPath, err)
+			return result
 		}
 	}
-	return PackageFileResult{
-		Success: true, PackageName: packageName, FilePath: filePath, Content: content,
-		ContentLength: utf16Length(content), ProjectFilePath: projectPath,
-		ProjectContent: projectContent, ProjectContentLength: utf16Length(projectContent), ProjectError: projectError,
-	}
+	result.ProjectContent, result.ProjectContentLength = &projectContent, utf16Length(projectContent)
+	return result
 }
 
 func (c *Client) readPackageFile(ctx context.Context, packageName, filePath string) (string, error) {
@@ -120,12 +121,12 @@ func normalizePackageFilePath(filePath string) (string, error) {
 		return "", fmt.Errorf("file-path is required and cannot be empty")
 	}
 	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, `\`) || hasWindowsDrivePrefix(trimmed) {
-		return "", fmt.Errorf("file path must be relative and remain inside the package Files directory")
+		return "", fmt.Errorf("File path must be relative and remain inside the package Files directory. (Parameter 'filePath')")
 	}
 	normalized := strings.ReplaceAll(trimmed, `\`, "/")
 	for _, segment := range strings.Split(normalized, "/") {
 		if segment == "." || segment == ".." {
-			return "", fmt.Errorf("file path must remain inside the package Files directory")
+			return "", fmt.Errorf("File path must remain inside the package Files directory. (Parameter 'filePath')")
 		}
 	}
 	return normalized, nil

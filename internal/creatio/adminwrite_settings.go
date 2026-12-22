@@ -70,7 +70,7 @@ type AdminWriteCreateSettingResult struct {
 	Success       bool    `json:"success"`
 	Code          string  `json:"code"`
 	ValueTypeName string  `json:"value-type-name"`
-	Value         *string `json:"value"`
+	Value         *string `json:"value,omitempty"`
 	Error         string  `json:"error,omitempty"`
 	Warning       string  `json:"warning,omitempty"`
 	AdminWriteFailureFields
@@ -80,7 +80,7 @@ type AdminWriteCreateSettingResult struct {
 type AdminWriteUpdateSettingResult struct {
 	Success bool    `json:"success"`
 	Code    string  `json:"code"`
-	Value   *string `json:"value"`
+	Value   *string `json:"value,omitempty"`
 	Error   string  `json:"error,omitempty"`
 	AdminWriteFailureFields
 }
@@ -91,10 +91,13 @@ type AdminWriteFailureFields struct {
 	ErrorCategory  string `json:"error-category,omitempty"`
 	Cause          string `json:"cause,omitempty"`
 	RecoveryAction string `json:"recovery-action,omitempty"`
+	CorrelationID  string `json:"correlation-id,omitempty"`
+	LogLine        string `json:"-"`
 }
 
 func adminWriteSplit(failure SysSettingFailure) (string, AdminWriteFailureFields) {
-	return failure.Error, AdminWriteFailureFields{ErrorCategory: failure.ErrorCategory, Cause: failure.Cause, RecoveryAction: failure.RecoveryAction}
+	return failure.Error, AdminWriteFailureFields{ErrorCategory: failure.ErrorCategory, Cause: failure.Cause,
+		RecoveryAction: failure.RecoveryAction, CorrelationID: failure.CorrelationID, LogLine: failure.LogLine}
 }
 
 // AdminWriteCreateFailure is a create envelope for a failure raised before the command ran.
@@ -133,14 +136,14 @@ func adminWriteClassify(err error, label string) SysSettingFailure {
 	switch {
 	case errors.As(err, &validation):
 		detail := sysSettingToolClamp(redact.Text(validation.Error()), sysSettingToolMaxCause)
-		return SysSettingFailure{detail, "Validation", detail, sysSettingToolValidationRecovery}
+		return newSysSettingFailure(detail, "Validation", detail, sysSettingToolValidationRecovery)
 	case errors.As(err, &response) && response.shape:
-		return SysSettingFailure{"Creatio returned a response of an unexpected shape " + label + ".", "Network", adminWriteShapeCause, adminWriteShapeRecovery}
+		return newSysSettingFailure("Creatio returned a response of an unexpected shape "+label+".", "Network", adminWriteShapeCause, adminWriteShapeRecovery)
 	case errors.As(err, &response):
-		return SysSettingFailure{"Creatio returned a non-JSON response " + label + ".", "Network", sysSettingToolNonJSONCause, sysSettingToolNonJSONRecovery}
+		return newSysSettingFailure("Creatio returned a non-JSON response "+label+".", "Network", sysSettingToolNonJSONCause, sysSettingToolNonJSONRecovery)
 	case errors.As(err, &state):
 		detail := sysSettingToolClamp(redact.Text(state.Error()), sysSettingToolMaxCause)
-		return SysSettingFailure{detail, "Unknown", detail, sysSettingToolUnknownRecovery}
+		return newSysSettingFailure(detail, "Unknown", detail, sysSettingToolUnknownRecovery)
 	}
 	return sysSettingToolClassify(err, label)
 }
@@ -226,8 +229,8 @@ func (c *Client) adminWriteCreate(ctx context.Context, in AdminWriteCreateSettin
 		if fenced := DataWriteUntrusted(inserted.message); fenced != nil {
 			cause = *fenced
 		}
-		return AdminWriteCreateSettingResult{Code: code, ValueTypeName: valueType, Error: "Failed " + adminWriteCreateLabel + ": " + cause,
-			AdminWriteFailureFields: AdminWriteFailureFields{ErrorCategory: "ProviderFailure", Cause: cause, RecoveryAction: sysSettingToolProviderRecovery}}, nil
+		return AdminWriteCreateFailure(code, valueType, newSysSettingFailure("Failed "+adminWriteCreateLabel+": "+cause,
+			"ProviderFailure", cause, sysSettingToolProviderRecovery)), nil
 	}
 	if in.Value == nil {
 		return AdminWriteCreateSettingResult{Success: true, Code: code, ValueTypeName: valueType}, nil
@@ -236,8 +239,10 @@ func (c *Client) adminWriteCreate(ctx context.Context, in AdminWriteCreateSettin
 	var response adminWriteResponseError
 	if errors.As(err, &response) || (err == nil && !updated) {
 		// The insert landed, so a value the environment refused (or answered with a non-DataService page) is
-		// a partial success; a rejected session is not, and fails the call.
-		return AdminWriteCreateSettingResult{Success: true, Code: code, ValueTypeName: valueType, Warning: adminWritePartialCreateWarning}, nil
+		// a partial success; a rejected session is not, and fails the call. clio stamps it with an id too, but
+		// writes that line to its own log only, so there is no LogLine to forward.
+		return AdminWriteCreateSettingResult{Success: true, Code: code, ValueTypeName: valueType, Warning: adminWritePartialCreateWarning,
+			AdminWriteFailureFields: AdminWriteFailureFields{CorrelationID: dataWriteCorrelationID()}}, nil
 	}
 	if err != nil {
 		return AdminWriteCreateSettingResult{}, err
@@ -341,8 +346,11 @@ func (c *Client) adminWriteUpdate(ctx context.Context, in AdminWriteUpdateSettin
 		return AdminWriteUpdateSettingResult{}, err
 	}
 	if !updated {
-		return AdminWriteUpdateSettingResult{Code: code, Error: adminWriteRefusedUpdateError, AdminWriteFailureFields: AdminWriteFailureFields{
-			ErrorCategory: "ProviderFailure", Cause: adminWriteRefusedUpdateCause, RecoveryAction: adminWriteRefusedUpdateRecovery}}, nil
+		// clio logs its generic label and shows the fuller sentence.
+		refusal := AdminWriteUpdateFailure(code, newSysSettingFailure("Failed "+adminWriteUpdateLabel+".", "ProviderFailure",
+			adminWriteRefusedUpdateCause, adminWriteRefusedUpdateRecovery))
+		refusal.Error = adminWriteRefusedUpdateError
+		return refusal, nil
 	}
 	readback, readbackType, err := c.adminWriteAllUsersDefault(ctx, code)
 	if err != nil {

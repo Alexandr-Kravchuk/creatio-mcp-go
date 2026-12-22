@@ -212,10 +212,11 @@ func (c *Client) oauthCheckVerify(ctx context.Context, request VerifyOAuthAppReq
 	if !oauthCheckValidBaseURL(identityURL) {
 		return VerifyOAuthAppOutcome{}, errors.New("a valid IdentityService base URL is required")
 	}
-	// The configured secret goes only to the configured IdentityService. clio trusts its caller here; an MCP
-	// caller that names any other host must bring its own credentials, or the secret would be sent there.
+	// The configured secret goes only to the server of the configured IdentityService, by any path there. clio trusts
+	// its caller here; an MCP caller that names another scheme, host or port must bring its own credentials, or the
+	// secret would be sent there.
 	if !explicitCredentials && strings.TrimSpace(request.IdentityServerURL) != "" &&
-		!strings.EqualFold(identityURL, c.oauthCheckIdentityServerURL(ctx, "")) {
+		!oauthCheckSameOrigin(identityURL, c.oauthCheckIdentityServerURL(ctx, "")) {
 		return VerifyOAuthAppOutcome{}, errors.New("configured OAuth credentials are sent only to the configured IdentityService")
 	}
 	token, err := c.oauthCheckAcquireToken(ctx, identityURL, clientID, clientKey)
@@ -276,6 +277,23 @@ func oauthCheckDeriveIdentityURL(base string) string {
 
 func oauthCheckDefaultPort(scheme, port string) bool {
 	return (strings.EqualFold(scheme, "http") && port == "80") || (strings.EqualFold(scheme, "https") && port == "443")
+}
+
+// oauthCheckSameOrigin reports whether two URLs share scheme, host and port.
+func oauthCheckSameOrigin(left, right string) bool {
+	origin := func(raw string) string {
+		parsed, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil || !parsed.IsAbs() || parsed.Hostname() == "" {
+			return ""
+		}
+		scheme, port := strings.ToLower(parsed.Scheme), parsed.Port()
+		if port == "" || oauthCheckDefaultPort(scheme, port) {
+			port = "default"
+		}
+		return scheme + "://" + strings.ToLower(parsed.Hostname()) + "|" + port
+	}
+	first := origin(left)
+	return first != "" && first == origin(right)
 }
 
 // oauthCheckValidBaseURL accepts an absolute http(s) URL without user info, query or fragment.

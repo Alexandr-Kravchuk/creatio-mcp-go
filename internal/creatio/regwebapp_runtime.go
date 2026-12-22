@@ -134,8 +134,8 @@ func serviceProbe(ctx context.Context, target RegistrationTarget, serviceURL str
 		return probeAttempt{message: err.Error()}
 	}
 	request.Header.Set("Content-Type", "application/json")
-	if session.csrf != "" {
-		request.Header.Set("BPMCSRF", session.csrf)
+	if session.csrf != nil {
+		request.Header.Set(session.csrf.Name, session.csrf.Value)
 	}
 	if session.bearer != "" {
 		request.Header.Set("Authorization", "Bearer "+session.bearer)

@@ -17,7 +17,6 @@ package creatio
 import (
 	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -440,16 +439,7 @@ type pkgWriteDownloadInfo struct {
 
 // pkgWriteUnpackGzip is CompressionUtilities.UnpackFromGZip: every entry of clio's archive under target.
 func pkgWriteUnpackGzip(archivePath, target string) error {
-	file, err := os.Open(archivePath)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	reader, err := gzip.NewReader(file)
-	if err != nil {
-		return err
-	}
-	data, err := io.ReadAll(reader)
+	data, err := ReadPackageArchive(archivePath)
 	if err != nil {
 		return err
 	}

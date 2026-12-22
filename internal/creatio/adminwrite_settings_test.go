@@ -222,12 +222,19 @@ func TestCreateSysSettingRefusalsAndPartialSuccess(t *testing.T) {
 	if result.Success || result.ErrorCategory != "ProviderFailure" || result.Cause != wantCause || result.Error != "Failed creating sys-setting: "+wantCause {
 		t.Fatalf("refused create = %#v", result)
 	}
+	if len(result.CorrelationID) != 12 || result.LogLine != result.Error+" Cause: "+wantCause+" Action: "+result.RecoveryAction+
+		" (correlation-id: "+result.CorrelationID+")" {
+		t.Errorf("refused create: id %q, line %q", result.CorrelationID, result.LogLine)
+	}
 
 	stand, client = newAdminWriteFakeStand(t)
 	result = client.CreateSysSetting(context.Background(), AdminWriteCreateSetting{Code: adminWriteStr("UsrParityInt"),
 		Name: adminWriteStr("Int"), ValueTypeName: adminWriteStr("Integer"), Value: adminWriteStr("forty")})
 	if !result.Success || result.Warning != "Sys-setting was created, but the initial value could not be applied." || result.Value != nil {
 		t.Fatalf("partial create = %#v", result)
+	}
+	if len(result.CorrelationID) != 12 || result.LogLine != "" || result.ErrorCategory != "" {
+		t.Errorf("partial create: id %q, line %q", result.CorrelationID, result.LogLine)
 	}
 	if strings.Contains(strings.Join(stand.routes(), ","), "PostSysSettingsValues") {
 		t.Error("a value clio refuses locally must not be sent")
@@ -286,6 +293,10 @@ func TestUpdateSysSettingRefusalsAndFailures(t *testing.T) {
 	result := client.UpdateSysSetting(context.Background(), AdminWriteUpdateSetting{Code: adminWriteStr("UsrCount"), Value: adminWriteStr("1.5")})
 	if result.Success || result.Error != adminWriteRefusedUpdateError || result.Cause != adminWriteRefusedUpdateCause || result.ErrorCategory != "ProviderFailure" {
 		t.Fatalf("refused update = %#v", result)
+	}
+	if len(result.CorrelationID) != 12 || result.LogLine != "Failed updating sys-setting. Cause: "+adminWriteRefusedUpdateCause+" Action: "+
+		adminWriteRefusedUpdateRecovery+" (correlation-id: "+result.CorrelationID+")" {
+		t.Errorf("refused update: id %q, line %q", result.CorrelationID, result.LogLine)
 	}
 
 	stand.saveAnswer = `<html><body>gateway</body></html>`

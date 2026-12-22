@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -54,10 +55,13 @@ func TestGetSchemaNamePrefixFallsBackToSettingValueRow(t *testing.T) {
 		case "/0/DataService/json/SyncReply/QuerySysSettings":
 			return http.StatusOK, `{"success":true,"values":{}}`
 		case "/0/DataService/json/SyncReply/SelectQuery":
+			if body["rootSchemaName"] == "SysSettings" {
+				return http.StatusOK, `{"success":true,"rows":[{"Id":"setting-1","ValueTypeName":"Text"}]}`
+			}
 			if body["rootSchemaName"] != "SysSettingsValue" {
 				t.Errorf("fallback root = %v", body["rootSchemaName"])
 			}
-			return http.StatusOK, `{"success":true,"rows":[{"TextValue":"Abc","GuidValue":null,"ValueTypeName":"Text"}]}`
+			return http.StatusOK, `{"success":true,"rows":[{"TextValue":"Abc","GuidValue":null}]}`
 		}
 		return http.StatusNotFound, ""
 	})
@@ -79,6 +83,36 @@ func TestGetSchemaNamePrefixReportsGenericFailure(t *testing.T) {
 	}
 	if !strings.Contains(mustJSON(t, result), `"schema-name-prefix":""`) {
 		t.Fatalf("failure must keep an empty prefix: %s", mustJSON(t, result))
+	}
+}
+
+// The credential stub of clio's e2e suite: the login succeeds, and every request after it answers with the
+// login page. clio reads the prefix from SysSettings then and reports the failed read itself.
+func TestGetSchemaNamePrefixOfARejectedSessionIsAClassifiedProviderFailure(t *testing.T) {
+	server := groupCServer(t, func(string, map[string]any) (int, string) {
+		return http.StatusOK, `<!DOCTYPE html><html><head><title>Creatio</title></head><body><form action="/Login/NuiLogin.aspx"></form></body></html>`
+	})
+	defer server.Close()
+	result := newFormsTestClient(t, server.URL).GetSchemaNamePrefix(context.Background())
+	want := "Failed reading records from entity schema 'SysSettings': the environment answered with a non-JSON page " +
+		"where a DataService response was expected - either the session was rejected (expired password / login redirect) " +
+		"or the URL does not reach Creatio (proxy, gateway, wrong path)."
+	if result.Success || result.ErrorCategory != "ProviderFailure" || result.Error != want || result.Cause != want ||
+		result.RecoveryAction != sysSettingToolProviderRecovery || !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(result.CorrelationID) {
+		t.Fatalf("result = %#v", result)
+	}
+	// Error and cause are the same text here, so the log line says it once.
+	if want := result.Error + " Action: " + result.RecoveryAction + " (correlation-id: " + result.CorrelationID + ")"; result.LogLine != want {
+		t.Fatalf("log line = %q, want %q", result.LogLine, want)
+	}
+}
+
+func TestSchemaNamePrefixConfigurationFailureKeepsTheGenericError(t *testing.T) {
+	result := SchemaNamePrefixConfigurationFailure("Environment with key 'nope' not found.")
+	if result.Error != genericSchemaNamePrefixRead || result.ErrorCategory != "Configuration" || len(result.CorrelationID) != 12 ||
+		result.LogLine != "Failed reading SchemaNamePrefix. Cause: Environment with key 'nope' not found. Action: "+
+			sysSettingToolConfigurationRecovery+" (correlation-id: "+result.CorrelationID+")" {
+		t.Fatalf("result = %#v", result)
 	}
 }
 

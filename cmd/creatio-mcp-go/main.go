@@ -190,6 +190,7 @@ func newMCPServerWithHiddenTools(envs *environments, hostTools hiddenToolService
 				progressReporter(ctx, call.Session, call.Params.GetProgressToken()), false, "MCP tool '"+call.Params.Name+"' failed: "), nil
 		}
 	})
+	addCallGuards(server)
 	return server
 }
 
@@ -253,7 +254,7 @@ func clioRunInput(executor string, raw json.RawMessage) (clioRunArgs, error) {
 		}
 	}
 	var input clioRunArgs
-	if err := decodeStrictArgs(args, &input); err != nil {
+	if err := decodeStrictArgs(clioRunMembers(args), &input); err != nil {
 		return clioRunArgs{}, fmt.Errorf("decode clio-run arguments: %w", err)
 	}
 	return input, nil

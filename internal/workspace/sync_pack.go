@@ -20,6 +20,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/creatio"
 )
 
 // tempBase is WorkingDirectoriesProvider.BaseTempDirectory: CLIO_WORKING_DIRECTORY or the system temporary
@@ -547,18 +549,9 @@ func zipDirectory(source, destination string) error {
 // unpackGzip is CompressionUtilities.UnpackFromGZip: the entries of a clio .gz stream written below destination.
 // An entry whose path would leave destination is refused (clio writes it wherever it points).
 func unpackGzip(packedPath, destination string) error {
-	input, err := os.Open(packedPath)
+	data, err := creatio.ReadPackageArchive(packedPath)
 	if err != nil {
 		return err
-	}
-	defer input.Close()
-	reader, err := gzip.NewReader(input)
-	if err != nil {
-		return gzipError(err)
-	}
-	data, err := io.ReadAll(reader)
-	if err != nil {
-		return gzipError(err)
 	}
 	position := 0
 	readInt := func() (int, bool) {
@@ -603,17 +596,6 @@ func unpackGzip(packedPath, destination string) error {
 func insideFolder(folder, path string) bool {
 	relative, err := filepath.Rel(filepath.Clean(folder), filepath.Clean(path))
 	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative)
-}
-
-// gzipError is the text GZipStream raises for data that is not a gzip stream.
-func gzipError(err error) error {
-	if errors.Is(err, gzip.ErrHeader) || errors.Is(err, gzip.ErrChecksum) {
-		return errors.New("The archive entry was compressed using an unsupported compression method.")
-	}
-	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
-		return errors.New("Unexpected end of stream.")
-	}
-	return err
 }
 
 // unzip is ZipFile.ExtractToDirectory into a fresh folder; an entry that would leave it is refused with .NET's text.

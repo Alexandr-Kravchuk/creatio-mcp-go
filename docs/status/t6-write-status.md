@@ -72,8 +72,6 @@ three attempts) and publish atomically (`ReplaceFileW` with clio's retry window 
 
 ## Known differences, each with its reason
 
-- Telemetry's served-content attributes clio adds after guidance reads (`guidance_reads`, ...) are not
-  emitted: this server does not meter served content.
 - Deliberately safer than clio, invisible in answers: a source directory is created with its ownership marker
   in place (temporary directory + rename), readers wait up to 200 ms for a missing marker and treat a
   directory deleted under them as "not installed", a publication re-creates a source directory a concurrent

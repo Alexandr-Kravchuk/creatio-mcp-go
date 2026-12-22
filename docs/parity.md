@@ -71,8 +71,8 @@ Starts both servers without a Creatio environment and compares tools/list (resid
 description, input schema, annotations), the default get-tool-contract answer (clio 8.1.0.142's `legend`
 and one `tool-index` line per tool, compared line by line for the served tools), the
 `detail=index-entries` objects, every served tool's contract three ways (by default, `detail=full`,
-`detail=short`), `detail=full` without names, the answer for an unknown name and one two-tool batch
-(`get-page` + `update-page`). Verdicts: `match`, `known:<class>` (the reason is in `KNOWN_DIFFERENCES` in
+`detail=short`), `detail=full` without names, the answer for an unknown name and two batches clio has to
+shorten (`get-page` + `update-page`, and the seven process-designer contracts). Verdicts: `match`, `known:<class>` (the reason is in `KNOWN_DIFFERENCES` in
 the script and in the evidence) and `unexplained`; the exit code is non-zero on any `unexplained`.
 `known:not-ported` rows carry the task that ports the tool, read from the `tasks` map of
 `docs/clio-inventory.json`. Evidence goes to `evidence/contracts-latest.json`.
@@ -83,13 +83,14 @@ repeated error codes (`same-as`). The inventory records every contract complete 
 `detail=full`) and short (`shortContracts`, from `detail=short`, with clio's own `full-contract-bytes`), and
 which tools clio answers short even when asked for alone (`defaultShort`: create-business-process,
 create-entity-business-rules, create-page-business-rules, describe-business-process, modify-business-process,
-update-entity-business-rules). This server serves those recorded forms as they are and does not measure
-contracts itself. A lookup naming several tools gets each one in its single-name form, so a batch clio has
-to shorten differs (`known:fit-multi-name`): clio measures with its own serializer, which counts the nulls
-the wire omits, so the sizes cannot be reproduced from the recorded answers.
+update-entity-business-rules). `cmd/creatio-mcp-go/contract_fit.go` ports clio's fitting: it counts bytes as
+clio's serializer writes the contract (null members included, everything outside plain ASCII escaped), which
+gives clio's `full-contract-bytes` for all 236 recorded contracts, shares the error codes and then puts the
+recorded short form in place of the largest contracts. 250 random batches of 2 to 40 tools answered as clio
+does (2026-12-22, local clio 8.1.0.142 build).
 
-Measured on 2026-10-20 against clio 8.1.0.142: 875 `match`, 130 `known:not-ported` (T6, T16, T19), 1
-`known:fit-multi-name`, 0 `unexplained`.
+Measured on 2026-12-22 against the published clio 8.1.0.142: 1127 `match`, 30 `known:not-ported` (T16), 0
+`unexplained`.
 
 A clio upgrade shows up here as `unexplained`: rerun `scripts/clio-inventory.py` against the new clio, then
 `go generate ./internal/cliocontract`, then `go test ./...`.

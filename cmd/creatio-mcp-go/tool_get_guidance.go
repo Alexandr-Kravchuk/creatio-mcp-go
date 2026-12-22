@@ -89,12 +89,30 @@ func guidanceFeedback(runtime *knowledge.Runtime) guidanceFeedbackPolicy {
 // invokeGetGuidance is clio's GuidanceGetTool. Unknown keys, environment-name included, are ignored as
 // clio's [JsonExtensionData] ignores them: guidance does not depend on an environment.
 func invokeGetGuidance(_ context.Context, _ *environments, args map[string]any) (*mcp.CallToolResult, error) {
+	response, err := resolveGuidance(args)
+	if err != nil {
+		return nil, err
+	}
+	result := structuredToolResult(response)
+	name, version := "", ""
+	if response.Article != nil {
+		name = response.Article.Name
+		if response.Article.LibraryID == knowledge.CuratedLibraryID {
+			// Another library's version is its owner's data and stays out of the telemetry.
+			version = response.Article.LibraryVersion
+		}
+	}
+	servedContent.RecordGuidance(name, version, textBytes(result))
+	return result, nil
+}
+
+func resolveGuidance(args map[string]any) (*guidanceResponse, error) {
 	name, err := optionalStringArg(args, "get-guidance", "name")
 	if err != nil {
 		return nil, err
 	}
 	runtime := knowledgeRuntime()
-	response := guidanceResponse{FeedbackPolicy: guidanceFeedback(runtime)}
+	response := &guidanceResponse{FeedbackPolicy: guidanceFeedback(runtime)}
 	if knowledgeBlank(name) {
 		for _, alias := range guidanceLegacyAliases {
 			if value, ok := args[alias].(string); ok {
@@ -115,7 +133,7 @@ func invokeGetGuidance(_ context.Context, _ *environments, args map[string]any) 
 		lookup.Status != knowledge.LookupActive && lookup.Status != knowledge.LookupAmbiguous) {
 		if catalog := guidanceCatalog(runtime); catalog != "" {
 			response.Success, response.Catalog = true, catalog
-			return structuredToolResult(response), nil
+			return response, nil
 		}
 		// No guide is active: pointing the caller at name=list would send it in a circle.
 		missing := ""
@@ -127,7 +145,7 @@ func invokeGetGuidance(_ context.Context, _ *environments, args map[string]any) 
 		response.Error = missing + "No guide catalog is available: no compatible verified knowledge bundle " +
 			"is active, or every guide it publishes is disabled by a feature toggle."
 		response.Diagnostics = knowledgeUntrusted(runtime.LastDiagnostic())
-		return structuredToolResult(response), nil
+		return response, nil
 	}
 	switch lookup.Status {
 	case knowledge.LookupActive:
@@ -138,7 +156,7 @@ func invokeGetGuidance(_ context.Context, _ *environments, args map[string]any) 
 			ItemID: lookup.Provenance.ItemID, TopicID: lookup.Provenance.TopicID, Sequence: &sequence,
 			BundleDigest: lookup.Provenance.BundleDigest, SourceAlias: lookup.Provenance.SourceAlias,
 			LocalPath: lookup.Provenance.LocalPath}
-		return structuredToolResult(response), nil
+		return response, nil
 	case knowledge.LookupAmbiguous:
 		response.ErrorCode = "guidance-ambiguous"
 		response.Error = lookup.Diagnostic
@@ -151,7 +169,7 @@ func invokeGetGuidance(_ context.Context, _ *environments, args map[string]any) 
 		response.Error = guidanceNotFoundMessage(runtime, name)
 	}
 	response.Hint = ""
-	return structuredToolResult(response), nil
+	return response, nil
 }
 
 const (

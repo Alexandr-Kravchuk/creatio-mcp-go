@@ -28,8 +28,8 @@ var pkgWriteCompileAliases = map[string]string{
 
 const pkgWriteCompileHint = "Valid: environment-name, package-name, process-name; omit both scope arguments for a full compile."
 
-// pkgWriteBuilds is McpToolExecutionLock's configuration-build reservation: one compile per target in this
-// server at a time.
+// pkgWriteBuilds is McpToolExecutionLock's configuration-build reservation: one compile or package install that
+// builds the configuration per target in this server at a time.
 var pkgWriteBuilds = struct {
 	sync.Mutex
 	reserved map[string]bool
@@ -105,9 +105,9 @@ func pkgWriteCompileAliasError(extras []string) string {
 	var renamed, unknown []string
 	for _, key := range extras {
 		if canonical, ok := pkgWriteCompileAliases[strings.ToLower(key)]; ok {
-			renamed = append(renamed, fmt.Sprintf("'%s' -> '%s'", themeWriteCallerKey(key), canonical))
+			renamed = append(renamed, fmt.Sprintf("'%s' -> '%s'", describeCallerKey(key), canonical))
 		} else {
-			unknown = append(unknown, fmt.Sprintf("'%s'", themeWriteCallerKey(key)))
+			unknown = append(unknown, fmt.Sprintf("'%s'", describeCallerKey(key)))
 		}
 	}
 	var parts []string
@@ -164,13 +164,24 @@ func pkgWriteCompileInProgress(environmentName string, record operationRecord) s
 		"environment's clock can differ from this host's."
 }
 
-// pkgWriteCompileBusy is CompileCreatioTool.CompileAlreadyInProgressMessage.
-func pkgWriteCompileBusy(environmentName string) string {
-	return fmt.Sprintf("THIS clio process is already running a compilation for '%s', so this request was "+
-		"not started. That is a local guard, not a server-wide one - a different clio process is not "+
-		"covered by it. What actually serializes concurrent builds is the Creatio platform, which rejects "+
-		"a second one on the node. Poll compile-status for the running operation and wait for it to "+
-		"finish before compiling again.", environmentName)
+// pkgWriteBuildBusy is McpWorkerCallDispatcher.SharedResourceBusyResult: the published clio runs compile-creatio in
+// a worker, so its dispatcher refuses the second build before the tool's own text could.
+func pkgWriteBuildBusy(tool, environmentName string) *mcp.CallToolResult {
+	if pkgWriteBlank(environmentName) {
+		environmentName = "the requested environment"
+	}
+	text := fmt.Sprintf("'%s' was not started: THIS clio process is already running a configuration build for '%s', "+
+		"and it excludes compile-creatio and install-process-builder from each other on one environment across every "+
+		"caller and principal it serves. It is a local guard, NOT a server-wide one: a different clio process is not "+
+		"covered by it, and what actually serialises concurrent builds is the Creatio platform, which rejects a second "+
+		"one on the node. Poll compile-status for the running operation. A build that never reports completion stops "+
+		"blocking after 65 minutes, when this reservation is reclaimed. The call was not executed and issued no request "+
+		"to Creatio.", tool, environmentName)
+	return &mcp.CallToolResult{IsError: true,
+		Content: []mcp.Content{&mcp.TextContent{Text: text}},
+		StructuredContent: map[string]any{"success": false, "tool": tool,
+			"error-class": "clio-configuration-build-in-progress", "configuration-build-in-progress": true,
+			"error": text, "message": text}}
 }
 
 func init() {
@@ -193,10 +204,10 @@ func invokePkgWriteCompile(ctx context.Context, envs *environments, args map[str
 	}
 	tenantKey := envs.tenantKey(name)
 	if !pkgWriteReserveBuild(tenantKey) {
-		return structuredToolResult(creatio.CommandFailure(pkgWriteCompileBusy(name))), nil
+		return pkgWriteBuildBusy("compile-creatio", name), nil
 	}
 	operation := compileOperations.begin(tenantKey, name, operationDetails{PackageName: packageName, ProcessName: processName})
-	result, finished, err := runLongOperation(ctx, "compile-creatio", pkgWriteResponseDeadline(),
+	result, finished, err := runDetachedOperation(ctx, "compile-creatio", pkgWriteResponseDeadline(),
 		func(ctx context.Context, _ func(string)) creatio.CommandResult {
 			defer pkgWriteReleaseBuild(tenantKey)
 			var answer creatio.CommandResult

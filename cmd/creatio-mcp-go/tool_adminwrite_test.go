@@ -116,7 +116,7 @@ func TestSysSettingWriteToolsThroughClioRun(t *testing.T) {
 		t.Errorf("value writes = %v", stand.bodies("DataService/json/SyncReply/PostSysSettingsValues"))
 	}
 	missing := adminWriteCall(t, session, "update-sys-setting", map[string]any{"environment-name": "other", "code": "x", "value": "y"})
-	if !strings.HasPrefix(missing, `{"success":false,"code":"x","value":null,"error":"Failed updating sys-setting.","error-category":"Configuration","cause":"Environment with key 'other' not found.`) {
+	if !strings.HasPrefix(missing, `{"success":false,"code":"x","error":"Failed updating sys-setting.","error-category":"Configuration","cause":"Environment with key 'other' not found.`) {
 		t.Errorf("unknown environment = %s", missing)
 	}
 	typed := adminWriteCall(t, session, "create-sys-setting", map[string]any{"environment-name": "t12-env", "code": "x", "is-personal": "no"})

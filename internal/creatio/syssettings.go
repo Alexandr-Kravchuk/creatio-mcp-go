@@ -19,31 +19,43 @@ type SchemaNamePrefixResult struct {
 	Success          bool   `json:"success"`
 	SchemaNamePrefix string `json:"schema-name-prefix"`
 	Error            string `json:"error,omitempty"`
-	// The classification clio adds when the environment itself cannot be resolved.
-	ErrorCategory  string `json:"error-category,omitempty"`
-	Cause          string `json:"cause,omitempty"`
-	RecoveryAction string `json:"recovery-action,omitempty"`
+	ErrorCategory    string `json:"error-category,omitempty"`
+	Cause            string `json:"cause,omitempty"`
+	RecoveryAction   string `json:"recovery-action,omitempty"`
+	CorrelationID    string `json:"correlation-id,omitempty"`
+	// LogLine is the line clio logs for the failure; it names the same correlation-id.
+	LogLine string `json:"-"`
 }
 
 // SchemaNamePrefixConfigurationFailure is clio's answer when the environment cannot be resolved.
 func SchemaNamePrefixConfigurationFailure(cause string) SchemaNamePrefixResult {
-	failure := SysSettingConfigurationFailure(genericSchemaNamePrefixRead, cause)
-	return SchemaNamePrefixResult{Error: failure.Error, ErrorCategory: failure.ErrorCategory, Cause: failure.Cause, RecoveryAction: failure.RecoveryAction}
+	return schemaNamePrefixFailure(SysSettingConfigurationFailure("Failed "+schemaNamePrefixReadLabel+".", cause))
 }
 
-// GetSchemaNamePrefix reads the SchemaNamePrefix system setting the way clio does: the value is trimmed,
-// stripped of surrounding quotes and trimmed again. An empty prefix is a successful answer.
+// schemaNamePrefixFailure is SchemaNamePrefixTool.Failure: the shared classification, whose error text is
+// shown only when it is a diagnosis (DescribeError), plus the ID that finds the logged line.
+func schemaNamePrefixFailure(failure SysSettingFailure) SchemaNamePrefixResult {
+	result := SchemaNamePrefixResult{Error: genericSchemaNamePrefixRead, ErrorCategory: failure.ErrorCategory,
+		Cause: failure.Cause, RecoveryAction: failure.RecoveryAction, CorrelationID: failure.CorrelationID, LogLine: failure.LogLine}
+	switch failure.ErrorCategory {
+	case "Authentication", "Network", "ProviderFailure":
+		result.Error = failure.Error
+	}
+	return result
+}
+
+// GetSchemaNamePrefix reads the SchemaNamePrefix system setting the way clio does: QuerySysSettings first,
+// then the setting's All employees row when that answer is empty or unusable. The value is trimmed, stripped
+// of surrounding quotes and trimmed again. An empty prefix is a successful answer.
 func (c *Client) GetSchemaNamePrefix(ctx context.Context) SchemaNamePrefixResult {
-	value, err := c.readSysSettingValue(ctx, schemaNamePrefixSettingCode)
-	if err != nil {
-		// A rejected session or a request that got no answer is classified as clio's SchemaNamePrefixTool does
-		// (SysSettingFailureClassifier, label "reading SchemaNamePrefix"); anything else gets its generic label.
-		if isAuthenticationError(err) || isTransportError(err) {
-			failure := sysSettingToolClassify(err, schemaNamePrefixReadLabel)
-			return SchemaNamePrefixResult{Error: failure.Error, ErrorCategory: failure.ErrorCategory, Cause: failure.Cause,
-				RecoveryAction: failure.RecoveryAction}
+	value, err := c.querySysSetting(ctx, schemaNamePrefixSettingCode)
+	if err != nil && (isAuthenticationError(err) || isTransportError(err) || ctx.Err() != nil) {
+		return schemaNamePrefixFailure(sysSettingToolClassify(err, schemaNamePrefixReadLabel))
+	}
+	if value == "" {
+		if _, value, err = c.allUsersSettingValue(ctx, schemaNamePrefixSettingCode); err != nil {
+			return schemaNamePrefixFailure(sysSettingToolClassify(err, schemaNamePrefixReadLabel))
 		}
-		return SchemaNamePrefixResult{Error: genericSchemaNamePrefixRead}
 	}
 	return SchemaNamePrefixResult{Success: true, SchemaNamePrefix: strings.TrimSpace(strings.Trim(strings.TrimSpace(value), `"`))}
 }

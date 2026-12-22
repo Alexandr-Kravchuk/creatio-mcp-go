@@ -107,9 +107,9 @@ type compileStatusResponse struct {
 	ProcessName     string   `json:"process-name,omitempty"`
 	// The not-found history of clio 8.1.0.142's compile-status.
 	CheckedUTC              *utcTime                      `json:"checked-utc,omitempty"`
-	CompilationHistory      []creatio.CompileHistoryEntry `json:"compilation-history,omitempty"`
+	CompilationHistory      []creatio.CompileHistoryEntry `json:"compilation-history,omitzero"`
 	CompilationHistoryError string                        `json:"compilation-history-error,omitempty"`
-	OlderFailures           []creatio.CompileHistoryEntry `json:"older-failures,omitempty"`
+	OlderFailures           []creatio.CompileHistoryEntry `json:"older-failures,omitzero"`
 }
 
 func init() {

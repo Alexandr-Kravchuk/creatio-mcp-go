@@ -10,11 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/cliocontract"
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/creatio"
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/redact"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -104,13 +105,11 @@ func unwrapArgs(tool string, args map[string]any) (map[string]any, error) {
 		extra := make([]string, 0, len(args)-1)
 		for key := range args {
 			if key != "args" {
-				extra = append(extra, `"`+key+`"`)
+				extra = append(extra, key)
 			}
 		}
 		sort.Strings(extra)
-		return nil, fmt.Errorf("Tool '%s' received an ambiguous argument shape: a \"args\" object AND top-level key(s) %s. "+
-			"Send exactly one shape — wrapped {\"args\": {...}} or flat {...} — so there is no doubt which value wins.",
-			tool, strings.Join(extra, ", "))
+		return nil, ambiguousArgumentsError(tool, extra)
 	}
 	switch value := wrapped.(type) {
 	case nil:
@@ -124,6 +123,13 @@ func unwrapArgs(tool string, args map[string]any) (map[string]any, error) {
 	default:
 		return nil, fmt.Errorf("invalid-parameter-type: argument 'args' for MCP tool '%s' must be an object. Received an incompatible JSON value.", tool)
 	}
+}
+
+// ambiguousArgumentsError is clio's refusal for a wrapper next to other top-level keys.
+func ambiguousArgumentsError(tool string, extra []string) error {
+	return fmt.Errorf("Tool '%s' received an ambiguous argument shape: a \"args\" object AND top-level key(s) %s. "+
+		"Send exactly one shape — wrapped {\"args\": {...}} or flat {...} — so there is no doubt which value wins.",
+		tool, quotedCallerKeys(extra))
 }
 
 // isWrapped reports whether a call used clio's {"args": {...}} shape.
@@ -149,18 +155,10 @@ func decodeCallArgs(raw json.RawMessage) (map[string]any, error) {
 
 // unknownArgumentsError is clio's refusal for a key that is not a field of the tool's args record.
 func unknownArgumentsError(tool string, valid []string, unknown []string) error {
-	sort.Strings(unknown)
-	quoted := func(keys []string) string {
-		out := make([]string, len(keys))
-		for i, key := range keys {
-			out[i] = `"` + key + `"`
-		}
-		return strings.Join(out, ", ")
-	}
 	return fmt.Errorf("Tool '%s' received unknown argument(s) %s. Valid arguments: %s. "+
 		"Use those names, either flat at the top level or wrapped in \"args\" ({\"args\": {...}}). "+
 		"Nothing ran: the call was refused rather than executed with default values.",
-		tool, quoted(unknown), quoted(valid))
+		tool, quotedCallerKeys(unknown), `"`+strings.Join(valid, `", "`)+`"`)
 }
 
 // legacyContractClient is the CAADT 1.4.0 stdio client, which clio answers with full contracts instead
@@ -220,9 +218,17 @@ func contractNames(key string, value any) ([]string, error) {
 // getToolContract answers get-tool-contract the way clio's ToolContractGetTool does, over the tools
 // served here. Without names: detail=full (every curated contract complete), detail=index-entries (the
 // index as objects), the legacy client's full contracts, or by default clio's line index with its legend.
-// With names: each contract complete (detail=full), short (detail=short) or, by default, in the form clio
-// answers it alone, with per-name misses.
+// With names: each contract complete (detail=full), short (detail=short) or, by default, fitted into clio's
+// reply budget, with per-name misses.
 func getToolContract(args map[string]any, legacyClient bool) (*mcp.CallToolResult, error) {
+	result, err := toolContractAnswer(args, legacyClient)
+	if err == nil {
+		servedContent.RecordContract(textBytes(result))
+	}
+	return result, err
+}
+
+func toolContractAnswer(args map[string]any, legacyClient bool) (*mcp.CallToolResult, error) {
 	args, err := unwrapArgs("get-tool-contract", args)
 	if err != nil {
 		return nil, err
@@ -252,7 +258,7 @@ func getToolContract(args map[string]any, legacyClient bool) (*mcp.CallToolResul
 		case toolNamesAliases[key]:
 			renames = append(renames, fmt.Sprintf("Rename: '%s' -> 'tool-names'.", key))
 		default:
-			unknown = append(unknown, "'"+key+"'")
+			unknown = append(unknown, "'"+describeCallerKey(key)+"'")
 		}
 	}
 	if len(renames)+len(unknown) > 0 {
@@ -261,7 +267,7 @@ func getToolContract(args map[string]any, legacyClient bool) (*mcp.CallToolResul
 			message = strings.Join(renames, " ") + " tool-names must be an array of strings. "
 		}
 		if len(unknown) > 0 {
-			message += "Unknown args: " + strings.Join(unknown, ", ") + ". Valid: tool-names (array of strings). Omit args to list all tools. "
+			message += "Unknown args: " + joinCallerKeys(unknown) + ". Valid: tool-names (array of strings). Omit args to list all tools. "
 		}
 		return contractResult(map[string]any{"success": false, "error": map[string]any{
 			"code": "invalid-parameter-alias", "message": message + expectedContractArgsHint,
@@ -288,7 +294,7 @@ func getToolContract(args map[string]any, legacyClient bool) (*mcp.CallToolResul
 	return contractResult(namedContracts(names, contractFormOf(detail))), nil
 }
 
-// contractForm is the form a named lookup asks for: complete, short, or (any other detail) clio's default.
+// contractForm is the form a named lookup asks for: complete, short, or (any other detail) whatever fits.
 type contractForm int
 
 const (
@@ -347,18 +353,13 @@ func contractFor(name string) (any, bool) {
 	return contractIn(name, formFull)
 }
 
-// contractIn is a served tool's contract in the asked form, as clio recorded it. The default form is the
-// one clio answers a single-name lookup with: complete, or short for the few contracts larger than clio's
-// reply budget. clio fits a lookup naming several tools by shortening the largest until the reply fits;
-// this server answers each named tool in its single-name form instead (scripts/compare-contracts.py,
-// known:fit-multi-name).
+// contractIn is a served tool's contract as clio recorded it: short for formShort, otherwise complete.
 func contractIn(name string, form contractForm) (any, bool) {
 	if !isServedTool(name) {
 		return nil, false
 	}
 	inventory := cliocontract.Load()
-	short := form == formShort || (form == formDefault && slices.Contains(inventory.DefaultShort, name))
-	if contract, ok := inventory.ShortContracts[name]; ok && short {
+	if contract, ok := inventory.ShortContracts[name]; ok && form == formShort {
 		return contract, true
 	}
 	if contract, ok := inventory.Contracts[name]; ok {
@@ -368,6 +369,8 @@ func contractIn(name string, form contractForm) (any, bool) {
 	return contract, ok
 }
 
+// namedContracts answers a lookup by name. Without an explicit detail the found contracts are fitted into
+// clio's reply budget (contract_fit.go).
 func namedContracts(requested []string, form contractForm) map[string]any {
 	seen := map[string]bool{}
 	found, missing := []any{}, []any{}
@@ -396,6 +399,9 @@ func namedContracts(requested []string, form contractForm) map[string]any {
 	}
 	answer := map[string]any{"success": len(found) > 0}
 	if len(found) > 0 {
+		if form == formDefault {
+			found = fitContracts(found, missing)
+		}
 		answer["tools"] = found
 	} else {
 		answer["error"] = missing[0].(map[string]any)["error"]
@@ -498,23 +504,35 @@ func residentHandler(envs *environments, hostTools hiddenToolServices) mcp.ToolH
 
 // callHiddenTool is the one path every call of a served tool takes, directly by its own name (in either of
 // clio's argument shapes) or through clio-run / clio-run-destructive. A direct call to a tool that is not
-// read-only answers confirmation-required without running it; a raised failure is reported with the
-// caller's prefix and redacted; a failed result is redacted (failure_redaction.go); an executor call records
-// what it dispatched in _meta.
+// read-only answers confirmation-required without running it, and a call without the tool's "args" is refused
+// (call_guard.go); a raised failure is redacted and reported as clio's dispatcher reports it ("Error: tool '…'
+// failed: "), or with the caller's prefix for a direct call of a tool in clio's tools/list; a failed result is
+// redacted (failure_redaction.go); an executor call records what it dispatched in _meta, and a direct call to
+// a tool absent from clio's tools/list is told about the executor.
 func callHiddenTool(ctx context.Context, envs *environments, hostTools hiddenToolServices, name string, args map[string]any,
 	progress func(float64, float64, string) error, viaExecutor bool, failurePrefix string) *mcp.CallToolResult {
-	known := isHiddenTool(name)
-	if !viaExecutor {
-		if known && requiresConfirmation(name) {
-			return confirmationRequired(name, args)
+	requested := name
+	if viaExecutor {
+		if name = resolveToolName(requested); name == "" {
+			return unknownTargetResult(requested)
 		}
-		var err error
-		if args, err = unwrapArgs(name, args); err != nil {
-			return toolError(err)
-		}
+	} else if used := callInfoFrom(ctx).requested; used != "" {
+		requested = used
 	}
-	result, err := invokeHiddenTool(withClioLogin(ctx, name), envs, hostTools, name, args, progress)
+	if !viaExecutor && isHiddenTool(name) && requiresConfirmation(name) {
+		return confirmationRequired(requested, name, args)
+	}
+	result, err := withReadDeadline(ctx, name, func(ctx context.Context) (*mcp.CallToolResult, error) {
+		return runServedTool(ctx, envs, hostTools, name, args, progress, viaExecutor)
+	})
 	if err != nil {
+		if viaExecutor || !isClioResident(name) {
+			spelled := name
+			if typed := strings.TrimSpace(requested); strings.EqualFold(typed, name) {
+				spelled = typed // clio repeats the caller's spelling, and the new name of a renamed tool
+			}
+			failurePrefix = "Error: tool '" + spelled + "' failed: "
+		}
 		result = toolError(clioFailure(failurePrefix, err))
 	}
 	// clio's backstop runs on executor calls and on direct calls to tools absent from its tools/list; a tool
@@ -522,8 +540,103 @@ func callHiddenTool(ctx context.Context, envs *environments, hostTools hiddenToo
 	if viaExecutor || !isClioResident(name) {
 		redactFailureContent(result)
 	}
-	if known && viaExecutor {
+	if viaExecutor {
 		attachDispatchAudit(result, name)
+	} else if !isClioResident(name) {
+		attachDirectCallAdvisory(result, requested, name)
 	}
 	return result
+}
+
+// progressOnlyTools are the read tools clio keeps alive with a heartbeat while they run; the long-running
+// write tools start their own (runLongOperation).
+var progressOnlyTools = map[string]bool{"get-app-info": true, "list-app-sections": true}
+
+// runServedTool checks the call's arguments the way clio does before a tool starts, then runs the tool.
+func runServedTool(ctx context.Context, envs *environments, hostTools hiddenToolServices, name string, args map[string]any,
+	progress func(float64, float64, string) error, viaExecutor bool) (*mcp.CallToolResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err // cancelled before the tool started: nothing runs
+	}
+	if err := missingArgs(envs, name, args, viaExecutor); err != nil {
+		return nil, err
+	}
+	wrapped := viaExecutor || isWrapped(args)
+	if !viaExecutor {
+		var err error
+		if args, err = unwrapArgs(name, args); err != nil {
+			return toolError(err), nil
+		}
+	}
+	ctx = withClioLogin(ctx, name)
+	switch name {
+	case "get-tool-contract":
+		return getToolContract(args, legacyContractClient(callInfoFrom(ctx).session))
+	case "list-apps":
+		return listAppsAnswer(ctx, envs, args, wrapped)
+	case "list-pages":
+		bound, refusal, err := bindListPages(args)
+		if refusal != nil || err != nil {
+			return refusal, err
+		}
+		args = bound
+	}
+	if progressOnlyTools[name] {
+		defer startHeartbeat(progress, name)()
+	}
+	return invokeHiddenTool(ctx, envs, hostTools, name, args, progress)
+}
+
+// listAppsAnswer runs list-apps for an executor call; a direct call has its own handler in main.go.
+func listAppsAnswer(ctx context.Context, envs *environments, args map[string]any, wrapped bool) (*mcp.CallToolResult, error) {
+	name, err := listAppsEnvironment(args, wrapped)
+	if err != nil {
+		return nil, err
+	}
+	client, err := envs.client(name, creatio.ConnectionOverrides{})
+	if err != nil {
+		return structuredToolResult(creatio.AppListResponse{Error: redacted(err)}), nil
+	}
+	response := client.ListAppsResponse(ctx)
+	response.Error = redact.Text(response.Error)
+	return structuredToolResult(response), nil
+}
+
+// listPagesMembers are PageListArgs' fields, in clio's order.
+var listPagesMembers = []clioMember{
+	{name: "package-name"}, {name: "code"}, {name: "search-pattern"}, {name: "limit", kind: clioInt}, {name: "uid"},
+	{name: "environment-name"}, {name: "uri"}, {name: "login"}, {name: "password"},
+}
+
+// listPagesAliases is PageListTool.LegacyAliases, matched by exact spelling.
+var listPagesAliases = map[string]string{
+	"app-code": "code", "appCode": "code", "packageName": "package-name", "environmentName": "environment-name",
+	"searchPattern": "search-pattern", "search_pattern": "search-pattern", "nameFilter": "search-pattern",
+	"name-filter": "search-pattern", "name_filter": "search-pattern", "pattern": "search-pattern", "name": "search-pattern",
+	"pageName": "search-pattern", "page-name": "search-pattern", "schemaName": "search-pattern", "schema-name": "search-pattern",
+}
+
+// bindListPages reads list-pages' arguments as PageListTool does: a wrong JSON kind fails the binding, a key
+// the record does not have is refused in the tool's own envelope (with the rename for a known old spelling).
+// A flat call with such a key does not get here (argumentShapeError).
+func bindListPages(args map[string]any) (map[string]any, *mcp.CallToolResult, error) {
+	const tool = "list-pages"
+	bound, err := clioBind(tool, args, listPagesMembers)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(bound.extension) > 0 {
+		overflow := make(map[string]any, len(bound.extension))
+		for key := range bound.extension {
+			overflow[key] = nil
+		}
+		return nil, structuredToolResult(creatio.PageListResult{Error: t21aAliasError(overflow, nil, listPagesAliases, false, "",
+			"Valid: package-name, code, search-pattern, limit, environment-name, uri, login, password.")}), nil
+	}
+	packageName, _ := bound.str("package-name")
+	code, _ := bound.str("code")
+	if strings.TrimSpace(packageName) != "" && strings.TrimSpace(code) != "" {
+		return nil, structuredToolResult(creatio.PageListResult{Error: "Provide either package-name or code, not both."}), nil
+	}
+	return bound.values, nil, nil
 }

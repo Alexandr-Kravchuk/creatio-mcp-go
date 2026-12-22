@@ -7,12 +7,9 @@ package creatio
 
 import (
 	"bytes"
-	"compress/gzip"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -84,16 +81,7 @@ func processWriteBundledVersion() (processWriteVersion, bool) {
 // processWriteReadArchiveEntry is CompressionUtilities.TryReadFileFromGZip: the gzip holds, per file, the
 // relative path as an int32 count of UTF-16 units and the units, then an int32 length and the content.
 func processWriteReadArchiveEntry(path, entry string) ([]byte, bool, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, false, err
-	}
-	defer file.Close()
-	reader, err := gzip.NewReader(file)
-	if err != nil {
-		return nil, false, err
-	}
-	data, err := io.ReadAll(reader)
+	data, err := ReadPackageArchive(path)
 	if err != nil {
 		return nil, false, err
 	}

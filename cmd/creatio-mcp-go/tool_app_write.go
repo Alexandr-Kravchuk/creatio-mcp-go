@@ -152,7 +152,7 @@ func init() {
 		if failure != nil {
 			return structuredToolResult(creatio.AppSectionCreateFailure(redacted(failure))), nil
 		}
-		result, finished, err := runLongOperation(ctx, tool, 0, func(ctx context.Context, stage func(string)) creatio.AppSectionCreateResponse {
+		result, finished, err := runDetachedOperation(ctx, tool, 0, func(ctx context.Context, stage func(string)) creatio.AppSectionCreateResponse {
 			return client.CreateAppSection(ctx, request, stage)
 		})
 		if err != nil {

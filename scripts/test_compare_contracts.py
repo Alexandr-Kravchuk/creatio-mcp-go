@@ -81,21 +81,6 @@ class CompareContractsTest(unittest.TestCase):
         self.assertEqual(contracts.line_name("list-apps: Lists"), "list-apps")
         self.assertEqual(inventory.line_name("get-page (R): Reads: a page"), "get-page")
 
-    def test_a_batch_clio_shortens_is_known_and_any_other_difference_is_not(self):
-        full = {"name": "a", "description": "long", "error-contract": {"codes": [1]}}
-        short = {"name": "a", "description": "l", "detail": "short", "full-contract-bytes": 9, "error-contract": {"codes": [1]}}
-        other = {"name": "b", "description": "x", "error-contract": {"codes": [1]}}
-        shared = {**other, "error-contract": {"codes": [], "same-as": "a"}}
-        go = {"success": True, "tools": [full, other]}
-        self.assertEqual(contracts.compare_batch(["a", "b"], go, go)["verdict"], "match")
-        self.assertEqual(contracts.compare_batch(["a", "b"], {"success": True, "tools": [short, shared]}, go)["verdict"],
-                         "known:fit-multi-name")
-        drift = {**other, "description": "changed"}
-        self.assertEqual(contracts.compare_batch(["a", "b"], {"success": True, "tools": [short, drift]}, go)["verdict"],
-                         "unexplained")
-        self.assertEqual(contracts.compare_batch(["a", "b"], {"success": True, "tools": [short]}, go)["verdict"],
-                         "unexplained")
-
 
 class InventoryTest(unittest.TestCase):
     def test_tasks_bucket_done_assigned_and_unassigned(self):

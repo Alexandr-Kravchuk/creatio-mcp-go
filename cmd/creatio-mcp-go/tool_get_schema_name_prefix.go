@@ -19,9 +19,13 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
+		var result creatio.SchemaNamePrefixResult
 		if failure != nil {
-			return structuredToolResult(creatio.SchemaNamePrefixConfigurationFailure(redacted(failure))), nil
+			result = creatio.SchemaNamePrefixConfigurationFailure(redacted(failure))
+		} else {
+			result = client.GetSchemaNamePrefix(ctx)
 		}
-		return structuredToolResult(client.GetSchemaNamePrefix(ctx)), nil
+		forwardFailure(ctx, result.CorrelationID, result.LogLine)
+		return structuredToolResult(result), nil
 	})
 }

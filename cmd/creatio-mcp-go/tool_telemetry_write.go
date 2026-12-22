@@ -15,10 +15,24 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// servedContent counts the guidance and contract answers of this process, which serves one client session.
+var servedContent = &telemetry.ServedContentMeter{}
+
+// textBytes is the size of the text an answer puts before the agent.
+func textBytes(result *mcp.CallToolResult) int64 {
+	var size int64
+	for _, block := range result.Content {
+		if text, ok := block.(*mcp.TextContent); ok {
+			size += int64(len(text.Text))
+		}
+	}
+	return size
+}
+
 // telemetryService reports this server's build as clio_version: the attribute names the producer of the
 // event, and this server is not clio.
 var telemetryService = sync.OnceValue(func() *telemetry.Service {
-	return &telemetry.Service{Version: "creatio-mcp-go/" + serverVersion()}
+	return &telemetry.Service{Version: "creatio-mcp-go/" + serverVersion(), Served: servedContent}
 })
 
 var telemetryFlusher = sync.OnceValue(func() *telemetry.Flusher {

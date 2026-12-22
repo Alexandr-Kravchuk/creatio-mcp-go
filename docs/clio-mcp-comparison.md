@@ -41,7 +41,7 @@ Sources: [README](../README.md), [install.md](install.md).
 | Pre-release, one author and maintainer | Answers may change between releases (v0.2.0 changed the answer of `odata-read`); fixes depend on one person. |
 | Not yet checked on a live stand: creating an OAuth app, `execute-sql-script` results, entity connections, `install-application` with a real archive, Windows | These paths may differ from clio in ways nobody has seen yet. |
 | The Windows binary is not signed | Windows may block it; the installer unblocks it, a manual install needs `Unblock-File`. |
-| Telemetry sends `clio_version` = `creatio-mcp-go/<build>` | clio's statistics show these calls apart from clio; served-content attributes are not sent. |
+| Telemetry sends `clio_version` = `creatio-mcp-go/<build>` | clio's statistics show these calls apart from clio. |
 
 Sources: [README](../README.md), [install.md](install.md), [release notes v0.2.0](release-notes-v0.2.0.md#known-differences-from-clio),
 [v0.2.1](release-notes-v0.2.1.md#known-differences-not-changed), [T23](status/t23-live-write-parity.md#not-verified-live),

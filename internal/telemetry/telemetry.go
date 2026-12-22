@@ -114,6 +114,8 @@ type Service struct {
 	Version string
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+	// Served counts what the process served the agent; nil stamps nothing.
+	Served *ServedContentMeter
 }
 
 // Root is clio's TelemetryStoragePaths.ResolveRoot: CLIO_TELEMETRY_HOME, else <clio home>/telemetry.
@@ -688,6 +690,7 @@ func (s *Service) record(request Request) (EventResult, error) {
 			attributes = append(attributes, intAttribute(field.key, *field.value))
 		}
 	}
+	attributes = append(attributes, s.Served.attributes()...)
 	if duration != nil {
 		attributes = append(attributes, intAttribute("duration_ms", *duration))
 	}
