@@ -118,7 +118,7 @@ wave on 2026-10-20, 35 after the second) and the suggestions for an unknown name
 - list-apps refuses an unknown flat key with clio's text, and ignores it inside `args`, as clio does.
 Not matched on purpose or left for later:
 - the contract texts describe clio's behaviour; where a Go tool still differs (for example
-  `get-entity-schema-properties` refuses `package-name`), the contract is the target, not the description;
+  `get-entity-schema-properties` refused `package-name` until 2026-12-22), the contract is the target, not the description;
 - the inventory was rerun on clio 8.1.0.142 (2026-10-20); both scripts read its new `get-tool-contract`
   shape (`tool-index` with `legend` by default, `detail=index-entries`, `full`, `short`);
 - the inventory records clio's prompts and resources for reference only; T6 serves them from the

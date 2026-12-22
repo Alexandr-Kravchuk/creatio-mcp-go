@@ -98,9 +98,8 @@ the stock `Custom` package the same way; those scenarios currently skip until th
 
 Differences from clio (T8 second round):
 
-- `sync-schemas` `seed-data` (standalone or inline seed-rows) is not run: it needs
-  `create-data-binding-db` (T11). The operation fails with "seed-data is not supported by this server
-  yet" and the batch stops there, with clio's resume plan.
+- `sync-schemas` `seed-data` was not run until 2026-12-22; it now goes through `create-data-binding-db`, see
+  [entity-schema-package-reads.md](entity-schema-package-reads.md).
 - Culture names are validated by shape plus a list of ISO 639 language subtags; .NET also rejects a
   well-formed tag it has no data for (for example an unknown region).
 - Localization objects lose their key order in Go's argument map: cultures are read with en-US first,
