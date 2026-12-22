@@ -8,8 +8,8 @@ and the differences clio's own end-to-end suite found. The reference is still cl
 - **220 of clio 8.1.0.142's 235 tools** (200 before), plus `get-tool-contract`.
 - **`update-page`, `sync-pages` and `validate-page` run all of clio's page checks**, web and mobile.
 - **A bug in one tool no longer ends the server.** The call answers `internal error: …`, every other call goes on.
-- **clio's end-to-end suite passes on a freshly deployed Creatio** as it does with clio, except for two tests explained
-  under [Verification](#verification), and the tests take 25 % less time.
+- **The part of clio's end-to-end suite that was run on a live Creatio** gives the same results as with clio, except for
+  one test, and takes 25 % less time. What was and was not run: [Verification](#verification).
 
 ## Breaking change
 
@@ -71,7 +71,8 @@ end the server ([details](implementation.md#a-bug-in-one-tool-ends-one-call)).
 
 ## Verification
 
-- clio's end-to-end suite, one run per server on the same CI agent, each against its own freshly deployed Creatio:
+- The tests of clio's end-to-end suite that need a Creatio, without those of the business-process tools; one run per
+  server on the same CI agent, each against its own freshly deployed Creatio:
 
   | | clio 8.1.0.142 | creatio-mcp-go |
   |---|---|---|
@@ -81,6 +82,11 @@ end the server ([details](implementation.md#a-bug-in-one-tool-ends-one-call)).
   One test fails on both: that Creatio cannot import a schema. The other counts the bytes its stub could push into the
   socket, which depends on the machine; it has failed with clio too. Agents differ in speed and this is one run each, so
   take 25 % as an estimate. The crash guard was added after this run and is covered by its own tests.
+- The tests of that suite that need no Creatio were run in full only before the page validation and the entity-schema
+  changes were merged: 663 of 732 passed here, 729 with clio. Of the 69 that failed, 38 were about page checks and 22
+  about tools this server does not have ([details](status/t28-e2e-contract-differences.md#the-no-environment-tier-of-clios-suite)).
+  The page tests were run again after the page work, with the same outcome as with clio.
+- The suite's business-process tests were not run for this release.
 - Contracts against clio 8.1.0.142: 1127 match, 30 are the tools not served, 0 unexplained.
 - CI: formatting, vet and all tests on Linux (with the race detector) and on Windows.
 
