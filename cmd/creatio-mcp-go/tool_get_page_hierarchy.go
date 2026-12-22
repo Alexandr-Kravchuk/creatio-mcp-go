@@ -23,7 +23,7 @@ func init() {
 			"offset":        map[string]string{"type": "integer", "description": "Optional. Zero-based index of the first chain entry to return (root first). Default 0."},
 			"limit":         map[string]string{"type": "integer", "description": "Optional. Maximum number of chain entries to return; 0/omitted returns the whole chain from offset."},
 		}},
-	}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
+	}, withPageArgNames(func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
 		var input creatio.PageHierarchyRequest
 		var err error
 		if input.SchemaName, err = optionalStringArg(args, "get-page-hierarchy", "schema-name"); err != nil {
@@ -48,7 +48,7 @@ func init() {
 			return structuredToolResult(creatio.PageHierarchyResult{Error: refusal}), nil
 		}
 		return structuredToolResult(client.GetPageHierarchy(ctx, input)), nil
-	})
+	}, "schema-name", "metadata-only", "offset", "limit"))
 }
 
 // hierarchyIntArg reads an optional 32-bit integer the way clio's binder does: absent or null is 0; a

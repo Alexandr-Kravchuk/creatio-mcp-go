@@ -25,7 +25,7 @@ func init() {
 			"known-containers": map[string]any{"type": "array", "items": map[string]string{"type": "string"},
 				"description": "Inherited element names from the page bundle. Omitted: unresolved parents warn because template context is unknown. Supplied (including []): unresolved parents fail."},
 		}},
-	}, func(ctx context.Context, _ *environments, args map[string]any) (*mcp.CallToolResult, error) {
+	}, withPageArgNames(func(ctx context.Context, _ *environments, args map[string]any) (*mcp.CallToolResult, error) {
 		// clio ignores unknown keys for this tool. It never calls Creatio, so an environment selector is
 		// ignored too, as in clio.
 		var input creatio.PageValidateRequest
@@ -65,5 +65,5 @@ func init() {
 			return nil, err
 		}
 		return structuredToolResult(result), nil
-	})
+	}, "body", "body-file", "resources", "version", "known-containers"))
 }

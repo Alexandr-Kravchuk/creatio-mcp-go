@@ -10,7 +10,7 @@ import (
 // sync-pages: clio's PageSyncTool. Pages that fail the body checks are answered before the environment is
 // needed; an unusable environment fails only the pages still to be saved.
 func init() {
-	registerTool(map[string]any{"name": "sync-pages"}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
+	registerTool(map[string]any{"name": "sync-pages"}, withPageArgNames(func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
 		input := pageToolArgs{tool: "sync-pages", args: args}
 		request := creatio.PageSyncRequest{EnvironmentName: pageWriteArgText(args, "environment-name")}
 		validate, verify := input.flag("validate"), input.flag("verify")
@@ -31,5 +31,5 @@ func init() {
 			return structuredToolResult(batch.Fail(redacted(failure))), nil
 		}
 		return structuredToolResult(batch.Save(ctx)), nil
-	}, withAnnotations(toolAnnotations{ReadOnly: false, Destructive: true, Idempotent: false, OpenWorld: false}))
+	}, "pages", "validate", "verify", "output-directory"), withAnnotations(toolAnnotations{ReadOnly: false, Destructive: true, Idempotent: false, OpenWorld: false}))
 }

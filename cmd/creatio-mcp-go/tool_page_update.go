@@ -12,7 +12,7 @@ import (
 // update-page: clio's PageUpdateTool. The body is checked first; then the .clio-pages baseline arms the
 // conflict check, the command saves, and the baseline is refreshed from the post-save checksum.
 func init() {
-	registerTool(map[string]any{"name": "update-page"}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
+	registerTool(map[string]any{"name": "update-page"}, withPageArgNames(func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
 		input := pageToolArgs{tool: "update-page", args: args}
 		on := func(name string, absent bool) bool {
 			if value := input.flag(name); value != nil {
@@ -38,7 +38,7 @@ func init() {
 			return nil, err
 		}
 		return structuredToolResult(response), nil
-	}, withAnnotations(toolAnnotations{ReadOnly: false, Destructive: true, Idempotent: false, OpenWorld: false}))
+	}, "schema-name", "body", "body-file", "dry-run", "resources", "optional-properties", "mode", "target-package-uid", "target-schema-uid", "force", "validate", "checksum", "output-directory", "verify", "include-operations"), withAnnotations(toolAnnotations{ReadOnly: false, Destructive: true, Idempotent: false, OpenWorld: false}))
 }
 
 func updatePage(ctx context.Context, client *creatio.Client, failure error, request *creatio.PageUpdateRequest,

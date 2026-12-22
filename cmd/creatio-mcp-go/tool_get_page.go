@@ -20,7 +20,7 @@ func init() {
 			"output-directory":   map[string]string{"type": "string", "description": "Optional. Directory to anchor .clio-pages output under (typically your project root). Defaults to the auto-detected workspace root."},
 			"include-operations": map[string]string{"type": "boolean", "description": "true lists page.ownBodySummary.viewConfigDiffOps; default: viewConfigDiffOpCounts (count per operation type). meta.json keeps the full list."},
 		}},
-	}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
+	}, withPageArgNames(func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
 		schemaName, err := optionalStringArg(args, "get-page", "schema-name")
 		if err != nil {
 			return nil, err
@@ -48,7 +48,7 @@ func init() {
 		}
 		return structuredToolResult(client.WritePageFilesFor(result, schemaName, outputDirectory,
 			pageWriteArgText(args, "environment-name"), pageWriteArgText(args, "uri"))), nil
-	}, withAnnotations(localWriteAnnotations))
+	}, "schema-name", "output-directory", "include-operations"), withAnnotations(localWriteAnnotations))
 }
 
 // getPageIncludeOperations reads get-page's include-operations. clio 8.1.0.142 (ENG-103023) makes the

@@ -1,10 +1,16 @@
 package main
 
 import (
+	"context"
+	"maps"
+	"slices"
+	"strings"
+
 	"errors"
 	"fmt"
 
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/creatio"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // pageToolArgs reads the arguments of the page write tools as clio's binder does: an unknown key is ignored,
@@ -61,6 +67,7 @@ func (a *pageToolArgs) pages() []creatio.PageSyncPageInput {
 		if !ok {
 			return fail(processTaskShapeError(a.tool, name))
 		}
+		object, _ = pageArgNames(object, "schema-name", "body", "resources", "optional-properties", "force", "checksum")
 		fields := pageToolArgs{tool: a.tool, args: object}
 		page := creatio.PageSyncPageInput{SchemaName: fields.text("schema-name"), Body: fields.text("body"), Resources: fields.text("resources"),
 			OptionalProperties: fields.text("optional-properties"), Force: fields.flag("force"), Checksum: fields.text("checksum")}
@@ -70,4 +77,44 @@ func (a *pageToolArgs) pages() []creatio.PageSyncPageInput {
 		pages = append(pages, page)
 	}
 	return pages
+}
+
+type pageToolHandler = func(context.Context, *environments, map[string]any) (*mcp.CallToolResult, error)
+
+// withPageArgNames gives the handler the arguments under their documented names. clio's binder does not look at
+// the letter case of a name, so "Dry-Run" must not be dropped as unknown and end in a real save. A refusal
+// names the argument as the caller wrote it.
+func withPageArgNames(handler pageToolHandler, names ...string) pageToolHandler {
+	names = append(names, environmentArgs(scopeDirect)...)
+	return func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
+		bound, written := pageArgNames(args, names...)
+		result, err := handler(ctx, envs, bound)
+		if err != nil {
+			for name, original := range written {
+				if text := strings.Replace(err.Error(), "argument '"+name+"' for MCP tool", "argument '"+original+"' for MCP tool", 1); text != err.Error() {
+					return result, errors.New(text)
+				}
+			}
+		}
+		return result, err
+	}
+}
+
+// pageArgNames renames the keys that differ from a name only in letter case. written holds the caller's
+// spelling of each renamed one. The exact name wins over other spellings of it, and the first of those in
+// alphabetical order over the rest: a Go map does not keep the order in which clio lets the last one win.
+func pageArgNames(args map[string]any, names ...string) (bound map[string]any, written map[string]string) {
+	bound, written = maps.Clone(args), map[string]string{}
+	for _, key := range slices.Sorted(maps.Keys(args)) {
+		for _, name := range names {
+			if key == name || !strings.EqualFold(key, name) {
+				continue
+			}
+			delete(bound, key)
+			if _, taken := bound[name]; !taken {
+				bound[name], written[name] = args[key], key
+			}
+		}
+	}
+	return bound, written
 }

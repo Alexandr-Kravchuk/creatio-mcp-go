@@ -21,6 +21,9 @@ all of it, in clio's order and with clio's texts, and the warning is gone. The s
   hold a chart. clio reads it for every body; the answer is the same.
 - The `.clio-pages` baseline guard, pinned checksums, `force`, the "detection did not run" warning and the digest follow
   8.1.0.142. After a save the Designer Presence event is sent over a WebSocket or SignalR.
+- Arguments are bound as clio binds them, `get-page` and `get-page-hierarchy` included: an unknown name is ignored, at the
+  top level and inside a page of `sync-pages`; a name in another letter case (`Dry-Run`) is the documented name; a
+  refusal repeats the caller's spelling.
 - Failed results of `clio-run` are redacted in the spelling clio redacts (`"` as `\u0022`), so the same words are cut.
 
 ## How it was compared
@@ -35,10 +38,22 @@ all of it, in clio's order and with clio's texts, and the warning is gone. The s
   over the same bodies. The calls that differ all have one body, the first known difference below. Another 517 calls over
   47 pages with unusual numbers, dates and JSONH forms gave equal answers. Stored keys,
   inherited sources, mobile bases, process signatures and refused requests were compared the same way.
+- The requests of a save, against the same fake: 55 calls (pinned, on a baseline, without one, after an outside change,
+  forced, dry run, read-back, redirected, append, stored caption keys, two schemas of one name, a schema outside the
+  design package, a refused or broken save). Both servers sent the same page requests in the same order with the same
+  bodies, except that clio writes out `"trimDateTimeParameterToDate": false` in filters. clio also signs in again, pings
+  and reads the version of the stand for most calls.
+- Unknown and differently spelled argument names: 38 variants for each of `update-page`, `sync-pages` (top level and inside
+  a page), `validate-page`, `get-page` and `get-page-hierarchy`, through `clio-run`. One differs, the last known
+  difference below.
 - clio's own e2e suite, 155 page tests, without a stand: the same outcome, test by test, as with clio's server.
-- The page tests of that suite which need a stand, against the fake Creatio: `PageSyncToolE2ETests` 32 of 32,
-  `PageUpdateToolE2ETests` 45 of 49. The other four fail with clio's server too: the fake has no second page and no
-  `create-page`, and the Designer Presence test looks its environment up in the settings of the user who runs it.
+- The page tests of that suite against the fake Creatio, one class at a time, with clio's own server next to it:
+  `PageSyncToolE2ETests` 32 of 32, `PageUpdateToolE2ETests` 46 of 49, the get, list and validate classes 64 of 72 (clio 65).
+  Failed with both servers: the two `PageWriters_ShouldPreserveMappings_…` (the fake has no `create-page`; the same body
+  saved by both tools comes back unchanged), the Designer Presence test (it looks its environment up in the settings of the
+  user who runs it) and `PageValidateTool_Should_Skip_Binding_In_Property_The_Registry_Does_Not_Declare`. Failed only here:
+  `PageListTool_Should_Reject_Legacy_AppCode_Alias`, not a page write tool. Six more need the seeded application and did
+  not run.
 - Not checked on a live stand: the Designer Presence event, a generated page of a new application, and anything the fake
   answers differently from Creatio.
 
@@ -62,3 +77,5 @@ equal answers. Two processes that save a page with no replacing schema at the sa
 - Validator params clio declares missing are listed in its culture's order; here names with letters outside ASCII are
   sorted by character code.
 - A lone surrogate escape (`"\uDE00"`) in a name or a text: clio's reader throws, this one reads U+FFFD.
+- One argument given twice in different letter case (`validate` and `Validate`): clio takes the last one, this server the
+  documented spelling, because its arguments carry no order.
