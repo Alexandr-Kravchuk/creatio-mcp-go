@@ -11,7 +11,7 @@ with clio.
 
 Read **and write** tools: applications, entity and other schemas, Freedom UI pages, business rules, data
 (OData, ESQ, DataService batches, SQL scripts, data bindings), system settings, users and access rights,
-business processes, themes and branding, packages, compilation and restart, Data Forge, and clio's
+business processes, themes and branding, packages, workspaces, compilation and restart, Data Forge, and clio's
 knowledge, toolkit and telemetry tools. tools/list carries clio's 19 resident tools; the rest are called
 through `clio-run` / `clio-run-destructive` or by name, and `get-tool-contract` returns clio's own contract
 for each. The 74 MCP prompts and the guidance resources come from the same clio-knowledge bundles clio
@@ -19,13 +19,14 @@ installs.
 
 Not in this release:
 
-- the 33 local-machine, infrastructure and workspace tools (`deploy-creatio`, `restore-db-*`,
-  `clear-redis-*`, `create-/push-/restore-workspace`, `reg-web-app`, `stop-creatio`, …) — left to clio on
-  purpose (decision D3 in [docs/migration-plan.md](docs/migration-plan.md));
+- 15 infrastructure tools (`deploy-creatio`, `uninstall-creatio`, `stop-creatio`, `restore-db-*`,
+  `clear-redis-*`, `list-creatio-builds`, …): use clio for them
+  ([full list](docs/release-notes-v0.3.0.md#known-differences-from-clio));
 - the Git transport of `install-knowledge` / `update-knowledge`: a `git`-type knowledge source is installed
-  and updated with clio;
-- `page-smoke` (it needs a headless Chromium driven over the DevTools protocol) and
-  `get-mobile-page-conversion-guide` (it needs clio's web-to-mobile analysis engine): use clio for them.
+  and updated with clio.
+
+Coming from v0.2.x: a call without `environment-name` is now refused, as in clio; see the
+[release notes](docs/release-notes-v0.3.0.md#breaking-change).
 
 Coming from v0.1.x: `odata-read` now takes clio 8.1.0.142's arguments and answers in its shape (the old
 `{rows, count}` answer and the `orderBy` key are gone), and `execute-esq` answers as clio 8.1.0.142 does;
@@ -73,7 +74,7 @@ OAuth, .NET Core sites, Windows, knowledge bundles and write safety: [docs/insta
 ## Documentation
 
 - [Installation and usage](docs/install.md)
-- [Release notes v0.2.1](docs/release-notes-v0.2.1.md), [v0.2.0](docs/release-notes-v0.2.0.md)
+- [Release notes v0.3.0](docs/release-notes-v0.3.0.md), [v0.2.1](docs/release-notes-v0.2.1.md), [v0.2.0](docs/release-notes-v0.2.0.md)
 - [Comparison with clio 8.1.0.142](docs/status/clio-comparison-2026-10-20.md)
 - [creatio-mcp-go or clio MCP](docs/clio-mcp-comparison.md) — pros, cons and measured figures for choosing a server
   ([as slides](docs/clio-mcp-comparison.html))

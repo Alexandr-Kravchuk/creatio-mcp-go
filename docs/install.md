@@ -101,8 +101,9 @@ installer does this itself).
 One server process serves every environment registered in clio, the same way clio does: each call
 names its target with `environment-name` (`get-fsm-mode` takes `environmentName`, as in clio).
 
-**clio's settings file.** The server reads clio's `appsettings.json` for the environments. Only the
-knowledge tools and `experimental` write it (section 6), under clio's own file lock:
+**clio's settings file.** The server reads clio's `appsettings.json` for the environments. Only
+`reg-web-app`, `check-settings-health` (it repairs the file), `page-smoke` (your browser choice), the knowledge tools and
+`experimental` write it, under clio's own file lock:
 
 | Platform | File |
 |---|---|
@@ -230,7 +231,7 @@ What is served, by area (the full per-tool list with the task that ported it is 
 | Environments and contracts | `list-environments`, `describe-environment`, `get-tool-contract`, `clio-run`, `clio-run-destructive` |
 | Applications | `list-apps`, `find-app`, `get-app-info`, `create-app`, `create-/update-/delete-app-section`, `delete-app`, `install-application`, `place-section-in-workplace` |
 | Entity and other schemas | `find-entity-schema`, `get-entity-schema-properties`, `create-entity-schema`, `create-lookup`, `update-entity-schema`, `modify-entity-schema-column`, `create-/update-/delete-schema`, `create-/update-/install-sql-schema`, `export-/import-schema` |
-| Pages | `list-pages`, `get-page`, `create-page`, `update-page`, `sync-pages`, `validate-page`, `create-related-page-addon`, `create-user-task-page`, `get-component-info(-to-file)`, `list-entity-client-schemas(-to-file)`, `localize-page`, `merge-creatio-artifact` |
+| Pages | `list-pages`, `get-page`, `create-page`, `update-page`, `sync-pages`, `validate-page`, `create-related-page-addon`, `create-user-task-page`, `get-component-info(-to-file)`, `list-entity-client-schemas(-to-file)`, `localize-page`, `page-smoke`, `get-mobile-page-conversion-guide`, `merge-creatio-artifact` |
 | Business rules | `read-/create-/update-/delete-entity-business-rules`, the same four for pages |
 | Data | `execute-esq(-to-file)`, `odata-read(-to-file)`, `odata-create`, `odata-update`, `odata-delete`, `execute-dataservice-batch`, `execute-sql-script`, data bindings (`create-data-binding(-db)`, `add-/remove-/upsert-…-row`), `run-process`, `get-request-info(-to-file)` |
 | Settings, users, access | `get-/list-/create-/update-sys-setting(s)`, `set-fsm-mode`, `manage-user`, `manage-role`, `manage-license`, `manage-access`, `inspect-*`, `get-/set-record-rights`, `get-/set-object-rights`, `set-/apply-default-record-rights`, `get-/update-entity-connections`, OAuth and identity tools |
@@ -238,17 +239,14 @@ What is served, by area (the full per-tool list with the task that ported it is 
 | Themes, branding, email | `list-themes`, `get-/create-/update-/delete-theme`, `build-theme`, `set-logo`, `set-background-image`, `upload-image`, `advise-theme-palette`, email templates |
 | Packages, compile, restart | `list-packages`, `create-package`, package files, `add-/remove-package-dependency`, `compile-creatio`, `compile-status`, `restart-by-environment-name`, `restart-by-credentials`, `restart-status`, `pkg-to-db`, `pkg-to-file-system`, `install-gate`, hotfix, `download-configuration-*`, Data Forge |
 | Knowledge, toolkit, telemetry | `get-guidance`, `install-/update-/delete-knowledge`, `add-/remove-/enable-/disable-knowledge-source`, `install-/update-/delete-toolkit`, `experimental`, `export-component-registry`, `get-telemetry-consent`, `send-telemetry`, `withdraw-telemetry-consent` |
-| Local machine | `find-empty-iis-port`, `start-creatio` |
+| Workspaces and code generation | `create-/push-/restore-workspace`, `add-package`, `new-test-project`, `new-integration-test-project`, `new-ui-project`, `link-from-repository-*`, `generate-source-code`, `add-item-model` |
+| Local machine | `reg-web-app`, `check-settings-health`, `get-/clear-browser-session`, `find-empty-iis-port`, `start-creatio` |
 
 Not served in this release:
 
-- clio's local-machine, infrastructure and workspace tools (`deploy-creatio`, `uninstall-creatio`,
-  `restore-db-*`, `clear-redis-*`, `create-/push-/restore-workspace`, `reg-web-app`, `stop-creatio`,
-  `list-creatio-builds`, browser-session tools, …): 33 tools, kept in clio by decision D3
-  ([migration-plan.md](migration-plan.md#decisions-2026-10-03));
-- `page-smoke` and `get-mobile-page-conversion-guide`, new in clio 8.1.0.142: the first needs a headless
-  Chromium driven over the DevTools protocol, the second clio's web-to-mobile analysis engine
-  ([status/t21a-page-package-status.md](status/t21a-page-package-status.md#not-ported)).
+- 15 infrastructure tools (`deploy-creatio`, `uninstall-creatio`, `stop-creatio`, `restore-db-*`, `clear-redis-*`,
+  `list-creatio-builds`, …), listed in the
+  [release notes](release-notes-v0.3.0.md#known-differences-from-clio).
 
 `odata-read` and `execute-esq` answer as clio 8.1.0.142's: `odata-read` takes its arguments (`filters`,
 `expand`, `order-by`, …) and returns its shape (`success`, `count`, `value`, `next-link`, …), not v0.1.x's

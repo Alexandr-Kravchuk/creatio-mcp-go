@@ -9,7 +9,7 @@ T21b):
 
 | | clio 8.1.0.142 | this server |
 |---|---|---|
-| MCP tools | 236: 235 in the get-tool-contract index plus `get-tool-contract`, 19 resident; exact list in [clio-inventory.md](clio-inventory.md) | 200 of the 235 indexed tools plus `get-tool-contract`; all 19 resident tools in tools/list, with clio's contracts (T5). Not served: 33 T16 tools (D3), `page-smoke` and `get-mobile-page-conversion-guide` (T21a, not ported) |
+| MCP tools | 236: 235 in the get-tool-contract index plus `get-tool-contract`, 19 resident; exact list in [clio-inventory.md](clio-inventory.md) | 220 of the 235 indexed tools plus `get-tool-contract` (v0.3.0); all 19 resident tools in tools/list, with clio's contracts (T5). Not served: 15 infrastructure tools of T16, listed in the [release notes](release-notes-v0.3.0.md#known-differences-from-clio) |
 | Contract comparison | — | `scripts/compare-contracts.py` against 8.1.0.142: 1025 match, 0 unexplained; known: the 35 not-served tools (each on two surfaces, 70 rows) and one multi-name batch clio shortens ([comparison report](status/clio-comparison-2026-10-20.md)) |
 | MCP prompts and resources | 74 prompts, 195 resources, 5 resource templates (with its installed knowledge bundles) | 74 prompts (generated from 8.1.0.142), 5 resource templates, the knowledge catalog (T6) |
 | Environments per process | any, per call (`environment-name`) | any, per call, from clio's `appsettings.json` (T1); `CREATIO_*` as the default |
