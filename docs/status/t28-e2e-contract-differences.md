@@ -21,13 +21,23 @@ the CI failure texts were used only to find the place.
 | A read as a whole had no time limit; only its single HTTP requests had one | no response deadline for reads | clio's `creatio-timeout` envelope after 120 s, `CLIO_MCP_READ_DEADLINE_SECONDS` (`read_deadline.go`). `list-pages`, `list-app-sections`, `execute-esq`, `odata-read`, `compile-status` and `restart-status`, which clio runs in worker processes, take `CLIO_MCP_WORKER_BUDGET_SECONDS` and its envelope instead. The bounded tools are the ones clio's attributes give |
 | `list-app-sections`, `list-pages`: texts for a missing application or primary package | own wording | clio's texts |
 | A direct call of a hidden tool had no advisory | not ported | clio's advisory block and `_meta` |
+| A failed direct call of a hidden tool started with `MCP tool` | one text for every direct call | `Error: tool '<name>' failed:`, as clio's dispatcher writes it; tools in `tools/list` keep `MCP tool` |
+| `clio-run` refused any member next to `command` and `args` | strict decoding | ignored, in both call shapes; the two names match by exact spelling |
+| `compile-creatio` stopped when the client stopped waiting for it | a cancelled call cancelled its work | the compile goes on and `compile-status` reports it (`runDetachedOperation`). The same for the restarts, `install-process-builder`, `install-dashboards-migrator` and `create-app-section`, which clio starts the same way. A call cancelled before its tool starts still runs nothing |
+| A second `compile-creatio` was an ordinary command failure | the tool's own text; the published clio refuses in its dispatcher | `isError` with `error-class` `clio-configuration-build-in-progress` and clio's text. `install-process-builder` now shares the reservation, which that text promises |
+| `compile-status` left out an empty `compilation-history` or `older-failures` | empty lists were dropped | `[]` when the history was read, absent when it was not |
+| A Creatio that sets only the `CRT_CSRF` cookie refused the calls of a login session | only `BPMCSRF` was known | the token goes back in a header named after its cookie, `CRT_CSRF` first, as Creatio.Client does. This concerns every tool on a login and password, not only `upload-image` |
+| `check-theming-access` reported only the HTTP status when the service is missing | a non-2xx answer was not read | clio's texts for an empty, an HTML and a non-JSON answer, with the route in place of the full URL |
+| `verify-oauth-app` refused another path on the configured IdentityService | the configured secret was sent only to the very same URL | sent to the same scheme, host and port. Another host, port or scheme still needs credentials of its own, which clio does not ask for (deliberate) |
+| `experimental` added a second `features` section to a file that spells it `Features` | sections were looked up by exact case | one section, renamed to clio's spelling in its place; the same for the knowledge sections |
+| `send-telemetry` had no served-content attributes | not ported | `guidance_reads`, `guidance_rereads`, `guidance_bytes`, `contract_reads`, `contract_bytes` once the process has served something, and `guidance_library_version` for clio's own library (`internal/telemetry/served.go`) |
 | `get-tool-contract` with several names was larger than clio's reply | only single contracts were shortened | clio's `ToolContractShortForm.Fit`, with sizes counted as System.Text.Json writes them (`contract_fit.go`) |
 
 Two text changes reach more tools than the ones above, both towards clio: a DataService read that gets an HTML page is
 now reported with clio's provider text (`atfReadFailure`, also used by the system-setting reads), and `list-apps` leaves
 out `sections` and `pages` when they are not loaded.
 
-`main.go` has one added line, `addCallGuards(server)`.
+`main.go` has one added line, `addCallGuards(server)`, and one changed line in `clioRunInput`.
 
 ## Already on main
 
@@ -54,6 +64,9 @@ Confirmed by the tool list only.
   other one lists the unknown keys of `get-tool-contract` sorted, where clio keeps the caller's order.
 - A stand that accepts the connection and never answers, both limits set to 5 s: `list-app-sections`, `list-pages`,
   `odata-read`, `execute-esq`, `compile-status`, `list-packages` and `get-schema-name-prefix` answer as clio does.
+- 19 calls of `clio-run` with extra members and of hidden and listed tools that fail, clio against this server: the
+  texts are equal. One detail differs: for a name typed in another case clio repeats the caller's spelling in `_meta`
+  and in the advisory, this server the tool's own.
 - `scripts/compare-contracts.py` against the published clio 8.1.0.142: 1127 match, 30 not ported, 0 unexplained.
 - 254 batches of contract names against clio: every reply has the same content.
 
@@ -66,18 +79,36 @@ server on one Mac:
 |---|---|---|
 | clio | 729 | 3 |
 | `main` before this change | 640 | 92 |
-| this change | 654 | 78 |
+| this change | 663 | 69 |
 
-No test that passed on `main` fails now, and 14 that failed pass. Two of the 78 fail on clio as well; the rest:
+No test that passed on `main` fails now, and 23 that failed pass. Two of the 69 fail on clio as well; the rest:
 
 | Tests | Why |
 |---|---|
-| infrastructure, Redis, `deploy-creatio`, `deploy-identity`, `uninstall-*`, `restore-db-*`, `*-db-templates`, OAuth configuration (22) | tools this server does not have. `ProgressCaptureWait_…` and `Uninstall_…` start with one of them |
+| the tools listed below (22) | tools this server does not have |
 | `PageValidateTool_*`, `ValidatePage_*` (38) | `validate-page` does not check mobile bodies and lacks some web checks |
 | `GetEntitySchemaProperties_Should_Report_Invalid_Environment`, `GetProperties_ShouldRejectInvalidArguments_WhenWrapped` | texts of the entity-schema tools |
 | `PageSmoke_*` (2), `CohortTool_Should_Answer_Identically_…`, `WedgeSequence_…` | they look for clio's worker processes or their separate sessions; there are none here |
-| `CompileStatus_*` (2), `CheckThemingAccess_…`, `UploadImage_…`, `VerifyOAuthApp_…` (2), `SendTelemetry_…`, `Experimental_…` (2 cases) | cause not established |
 | `ClioRun_ShouldKeepSessionUsable_WhenExecuteEsqResponseExceedsByteBudget` | the test's stub has to send all 84 MB; this server closes the connection at the byte limit, so the stub fails, not the tool |
+
+### Tools this server does not have
+
+Not ported here; whether to port them is an open decision.
+
+| Tool | Tests |
+|---|---|
+| `deploy-creatio` | 4, `ProgressCaptureWait_…` included |
+| `deploy-identity` | 3 |
+| `uninstall-identity` | 3 |
+| `restore-db-by-environment`, `restore-db-by-credentials`, `restore-db-to-local-server` | 2, one of them for all three |
+| `prune-db-templates` | 2 |
+| `create-oauth-technical-user` | 2; the other four tools these tests name are served |
+| `uninstall-creatio` | 1 |
+| `list-db-templates` | 1 |
+| `clear-redis-db-by-environment` | 1 |
+| `clear-redis-db-by-credentials` | 1 |
+| `assert-infrastructure` | 1 |
+| `show-passing-infrastructure` | 1 |
 
 ## Still needs a live Creatio
 
@@ -97,6 +128,5 @@ No stand was used. These tests of clio's suite are the ones to run against one:
 
 - Recovery texts of the system-setting tools leave out clio's advice to rerun with `--debug`: this server has no such
   switch.
-- `clio-run` in clio ignores unknown members next to `command` and `args`; here they are refused.
-- A failed direct call of a hidden tool starts with `MCP tool`; clio writes `Error: tool`.
+- A second restart while one is running: clio refuses it with `clio-long-operation-in-progress`; here it runs.
 - `scripts/test_install_sh.py`: `test_unknown_version_fails_and_installs_nothing` fails on the development Mac, on unchanged `main` as well.

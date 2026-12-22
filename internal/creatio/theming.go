@@ -19,6 +19,8 @@ const (
 	themingLicenseStatusRoute  = "ServiceModel/LicenseService.svc/GetLicOperationStatuses"
 	themingManageOperation     = "CanManageThemes"
 	themingBrandingLicenseCode = "CanCustomizeBranding"
+	// servicePreviewMaxLength is CreatioServiceClient.MaxBodyPreviewLength.
+	servicePreviewMaxLength = 200
 )
 
 // ThemingAccessResult is clio's check-theming-access envelope: the two verdicts and the ThemeService floor
@@ -101,15 +103,21 @@ func (c *Client) themingLicenseGranted(ctx context.Context, code string) (bool, 
 // themingPostAndDecode is clio's CreatioServiceClient.PostAndDeserialize. clio names the full URL in its
 // messages; this server names the route so the environment address stays out of the transcript.
 func (c *Client) themingPostAndDecode(ctx context.Context, route string, body []byte, target any) error {
-	response, err := c.callService(ctx, serviceCall{Route: route, Body: body, Timeout: 100 * time.Second, Limit: maxResponseBytes})
+	// clio reads the body whatever the HTTP status: a missing service answers 404, often with an HTML page.
+	response, err := c.serviceRequest(ctx, serviceCall{Route: route, Body: body, Timeout: 100 * time.Second, Limit: maxResponseBytes})
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(string(response)) == "" {
+	text := string(response.payload)
+	if strings.TrimSpace(text) == "" {
 		return fmt.Errorf("Empty response from %s.", route)
 	}
-	if err := json.Unmarshal(response, target); err != nil {
-		return fmt.Errorf("Unexpected response from %s: %s", route, sanitizeThemeText(string(response), themeDisplayMaxLength))
+	if err := json.Unmarshal(response.payload, target); err != nil {
+		if looksLikeHTML([]byte(strings.TrimLeft(text, " \t\r\n\ufeff"))) {
+			// Never previewed: such a page can carry session cookies, request tokens and stack traces.
+			return fmt.Errorf("Unexpected response from %s: an HTML page instead of JSON (a login redirect or a server error page).", route)
+		}
+		return fmt.Errorf("Unexpected response from %s: %s", route, sanitizeThemeText(redact.Text(text), servicePreviewMaxLength))
 	}
 	return nil
 }

@@ -166,3 +166,31 @@ func TestThemeGetRealPathRefusesCyclicLinks(t *testing.T) {
 		t.Fatal("a cyclic link resolved instead of being refused")
 	}
 }
+
+// clio reads the body whatever the status, so a stand without the service is reported by what it answered.
+func TestCheckThemingAccessReportsAnAnswerThatIsNoJSON(t *testing.T) {
+	const route = "rest/RightsService/GetCanExecuteOperation"
+	for _, c := range []struct {
+		status     int
+		body, want string
+	}{
+		{http.StatusNotFound, "", "Empty response from " + route + "."},
+		{http.StatusNotFound, "<html>404</html>", "Unexpected response from " + route + ": an HTML page instead of JSON (a login redirect or a server error page)."},
+		{http.StatusInternalServerError, "no such\nservice", "Unexpected response from " + route + ": no such service"},
+		{http.StatusOK, strings.Repeat("a", 300), "Unexpected response from " + route + ": " + strings.Repeat("a", 200) + "..."},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/Login") {
+				_, _ = w.Write([]byte(`{"Code":0}`))
+				return
+			}
+			w.WriteHeader(c.status)
+			_, _ = io.WriteString(w, c.body)
+		}))
+		result := newFormsTestClient(t, server.URL).CheckThemingAccess(context.Background())
+		server.Close()
+		if result.Success || result.Error != c.want {
+			t.Errorf("HTTP %d %.20q = %q, want %q", c.status, c.body, result.Error, c.want)
+		}
+	}
+}

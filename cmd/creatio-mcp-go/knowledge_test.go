@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/telemetry"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -98,5 +101,59 @@ func TestKnowledgeResources(t *testing.T) {
 	}
 	if _, err := session.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "docs://zz/zz"}); err == nil {
 		t.Fatal("an unknown URI must fail")
+	}
+}
+
+// clio counts every get-guidance and get-tool-contract answer at the size of its text; only an article is a read.
+func TestServedAnswersAreMeteredForTelemetry(t *testing.T) {
+	previous := servedContent
+	servedContent = &telemetry.ServedContentMeter{}
+	t.Cleanup(func() { servedContent = previous })
+	session := knowledgeTestSession(t)
+	size := map[string]int{}
+	for _, call := range []*mcp.CallToolParams{
+		{Name: "get-guidance", Arguments: map[string]any{"args": map[string]any{"name": "core-rules"}}},
+		{Name: "get-tool-contract", Arguments: map[string]any{"args": map[string]any{"tool-names": []string{"send-telemetry"}}}},
+		{Name: "clio-run", Arguments: map[string]any{"command": "get-tool-contract", "args": map[string]any{}}},
+	} {
+		result, err := session.CallTool(context.Background(), call)
+		if err != nil || result.IsError {
+			t.Fatalf("%s: %v %v", call.Name, result, err)
+		}
+		kind := "contract"
+		if call.Name == "get-guidance" {
+			kind = "guidance"
+		}
+		size[kind] += len(result.Content[0].(*mcp.TextContent).Text)
+	}
+	service := &telemetry.Service{Root: t.TempDir(), Served: servedContent}
+	if sent := service.Send(telemetry.Request{SessionID: "run", EventName: "workflow_started", TelemetryConsent: "granted", Workflow: "branding"}); !sent.Success {
+		t.Fatalf("send: %+v", sent)
+	}
+	files, _ := filepath.Glob(filepath.Join(service.Root, "events", "*.json"))
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event struct {
+		Attributes []struct {
+			Key   string `json:"key"`
+			Value struct {
+				Int *int `json:"int_value"`
+			} `json:"value"`
+		} `json:"attributes"`
+	}
+	_ = json.Unmarshal(data, &event)
+	got := map[string]int{}
+	for _, attribute := range event.Attributes {
+		if attribute.Value.Int != nil {
+			got[attribute.Key] = *attribute.Value.Int
+		}
+	}
+	want := map[string]int{"guidance_reads": 0, "guidance_rereads": 0, "guidance_bytes": size["guidance"], "contract_reads": 2, "contract_bytes": size["contract"]}
+	for key, value := range want {
+		if stamped, ok := got[key]; !ok || stamped != value {
+			t.Errorf("%s = %d (stamped %v), want %d", key, stamped, ok, value)
+		}
 	}
 }

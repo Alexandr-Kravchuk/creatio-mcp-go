@@ -244,7 +244,7 @@ func clioRunInput(raw json.RawMessage) (clioRunArgs, error) {
 		}
 	}
 	var input clioRunArgs
-	if err := decodeStrictArgs(args, &input); err != nil {
+	if err := decodeStrictArgs(clioRunMembers(args), &input); err != nil {
 		return clioRunArgs{}, fmt.Errorf("decode clio-run arguments: %w", err)
 	}
 	return input, nil

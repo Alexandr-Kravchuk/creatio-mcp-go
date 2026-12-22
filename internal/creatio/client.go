@@ -41,7 +41,7 @@ type Client struct {
 type authSession struct {
 	generation uint64
 	cookies    []*http.Cookie
-	csrf       string
+	csrf       *http.Cookie
 	token      string
 	expiresAt  time.Time
 }
@@ -245,13 +245,24 @@ func (c *Client) formsSession(ctx context.Context) (*authSession, error) {
 		return nil, fmt.Errorf("parse DataService URL: %w", err)
 	}
 	session := &authSession{cookies: jar.Cookies(dataServiceURL)}
-	for _, cookie := range session.cookies {
-		if strings.EqualFold(cookie.Name, "BPMCSRF") {
-			session.csrf = cookie.Value
-			break
+	session.csrf = csrfCookie(session.cookies)
+	return session, nil
+}
+
+// csrfCookieNames are the cookies whose token Creatio wants back in a header of the same name. Creatio.Client
+// takes the first one that carries a value.
+var csrfCookieNames = []string{"CRT_CSRF", "BPMCSRF"}
+
+// csrfCookie is Creatio.Client's GetCsrfCookie, or nil when the login set none.
+func csrfCookie(cookies []*http.Cookie) *http.Cookie {
+	for _, name := range csrfCookieNames {
+		for _, cookie := range cookies {
+			if strings.EqualFold(cookie.Name, name) && cookie.Value != "" {
+				return cookie
+			}
 		}
 	}
-	return session, nil
+	return nil
 }
 
 // requestClient preserves the configured transport and redirect policy while allowing
@@ -433,13 +444,15 @@ func (c *Client) sendWithSession(client *http.Client, request *http.Request, ses
 		sendRequest.Body = body
 	}
 	sendRequest.Header.Del("Cookie")
-	sendRequest.Header.Del("BPMCSRF")
+	for _, name := range csrfCookieNames {
+		sendRequest.Header.Del(name)
+	}
 	sendRequest.Header.Del("Authorization")
 	for _, cookie := range session.cookies {
 		sendRequest.AddCookie(cookie)
 	}
-	if session.csrf != "" {
-		sendRequest.Header.Set("BPMCSRF", session.csrf)
+	if session.csrf != nil {
+		sendRequest.Header.Set(session.csrf.Name, session.csrf.Value)
 	}
 	if session.token != "" {
 		sendRequest.Header.Set("Authorization", "Bearer "+session.token)

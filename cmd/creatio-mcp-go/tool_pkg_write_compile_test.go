@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/creatio"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestCompileCreatioRefusesAScopeItCannotHonour(t *testing.T) {
@@ -63,10 +65,7 @@ func TestCompileCreatioRecordsTheCompileAndAnswersInProgress(t *testing.T) {
 		!strings.Contains(answer.Messages[0].Value, "was started and has not finished (MCP response deadline reached)") {
 		t.Fatalf("in progress = %+v", answer)
 	}
-	pkgWriteCall(t, session, "compile-creatio", map[string]any{"environment-name": "parity-env"}, &answer)
-	if answer.ExitCode != 1 || !strings.HasPrefix(answer.Messages[0].Value, "THIS clio process is already running a compilation for 'parity-env'") {
-		t.Fatalf("second compile = %+v", answer)
-	}
+	assertCompileBusy(t, pkgWriteCall(t, session, "compile-creatio", map[string]any{"environment-name": "parity-env"}, nil))
 	var status struct {
 		Status      string   `json:"status"`
 		PackageName string   `json:"package-name"`
@@ -93,6 +92,66 @@ func TestCompileCreatioRecordsTheCompileAndAnswersInProgress(t *testing.T) {
 	pkgWriteCall(t, session, "compile-creatio", map[string]any{"environment-name": "missing-env"}, &answer)
 	if answer.ExitCode != 1 || !strings.HasPrefix(answer.Messages[0].Value, "[EnvironmentResolutionException] Environment with key 'missing-env' not found.") {
 		t.Fatalf("unknown = %+v", answer)
+	}
+}
+
+func assertCompileBusy(t *testing.T, refused *mcp.CallToolResult) {
+	t.Helper()
+	envelope, _ := refused.StructuredContent.(map[string]any)
+	if text := pkgWriteText(refused); !refused.IsError || envelope["error-class"] != "clio-configuration-build-in-progress" ||
+		envelope["configuration-build-in-progress"] != true || envelope["tool"] != "compile-creatio" || envelope["error"] != text ||
+		!strings.HasPrefix(text, "'compile-creatio' was not started: THIS clio process is already running a configuration build for 'parity-env', ") {
+		t.Fatalf("second compile = %q %#v", text, refused.StructuredContent)
+	}
+}
+
+// A client that stops waiting (notifications/cancelled) ends its call, not the compile Creatio is running.
+func TestCompileCreatioGoesOnWhenTheClientStopsWaiting(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	fake := newPkgWriteFake(t, map[string]func(string) (int, string){
+		"/SelectQuery": func(string) (int, string) { return 200, `{"success":true,"rows":[]}` },
+		"/RebuildPackage": func(string) (int, string) {
+			close(started)
+			<-release
+			return 200, `{"success":false,"buildResult":1,"errors":[]}`
+		},
+	})
+	session := pkgWriteSession(t, fake, nil)
+	ctx, stopWaiting := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() {
+		_, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "clio-run", Arguments: map[string]any{"command": "compile-creatio",
+			"args": map[string]any{"environment-name": "parity-env", "package-name": "UsrPkg"}}})
+		ended <- err
+	}()
+	<-started
+	stopWaiting()
+	if err := <-ended; err == nil {
+		t.Fatal("the abandoned call must not be answered")
+	}
+	// The cancellation reaches the server on its own: give a wrongly forwarded one time to end the compile.
+	time.Sleep(200 * time.Millisecond)
+	var status struct {
+		Status      string   `json:"status"`
+		OperationID string   `json:"operation-id"`
+		ExitCode    *int     `json:"exit-code"`
+		Tail        []string `json:"message-tail"`
+	}
+	read := func() {
+		pkgWriteCall(t, session, "compile-status", map[string]any{"environment-name": "parity-env"}, &status)
+	}
+	read()
+	operation := status.OperationID
+	if status.Status != "running" || operation == "" {
+		t.Fatalf("after the client gave up = %+v", status)
+	}
+	assertCompileBusy(t, pkgWriteCall(t, session, "compile-creatio", map[string]any{"environment-name": "parity-env"}, nil))
+	close(release)
+	for deadline := time.Now().Add(5 * time.Second); status.Status == "running" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		read()
+	}
+	if status.Status != "failed" || status.OperationID != operation || status.ExitCode == nil || *status.ExitCode != 1 || len(status.Tail) == 0 {
+		t.Fatalf("finished = %+v", status)
 	}
 }
 

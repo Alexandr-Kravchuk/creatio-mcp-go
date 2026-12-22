@@ -84,6 +84,16 @@ func loadSettingsForUpdate(path string) ([]byte, *JSONObject, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	// clio finds these sections whatever their case and writes them back by the names below. The mutations look
+	// them up by exact name, so "Features" without this would get a second "features" beside it.
+	for _, section := range []string{"knowledge", "knowledge-root-path", "knowledge-feedback", "features"} {
+		if _, exact := root.Get(section); exact {
+			continue
+		}
+		if spelled, found := root.FindFold(section); found {
+			root.Rename(spelled, section)
+		}
+	}
 	return data, root, nil
 }
 

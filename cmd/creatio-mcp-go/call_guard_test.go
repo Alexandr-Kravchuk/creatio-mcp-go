@@ -95,6 +95,26 @@ func TestClioRunRefusesArgumentsOfAWrongKind(t *testing.T) {
 	}
 }
 
+// clio binds command and args only: any other member next to them is ignored, in both call shapes.
+func TestClioRunIgnoresMembersNextToItsArguments(t *testing.T) {
+	session := guardSession(t)
+	inner := map[string]any{"command": "list-environments", "args": map[string]any{}}
+	for _, args := range []map[string]any{
+		{"command": "list-environments", "args": map[string]any{}, "environment-name": "dev", "reason": 5},
+		{"args": inner, "reason": "why"},
+		{"args": map[string]any{"command": "list-environments", "args": nil}},
+	} {
+		if result, text := callText(t, session, "clio-run", args); result.IsError {
+			t.Errorf("clio-run %v = %q", args, text)
+		}
+	}
+	// The names match by exact spelling, so this call carries no command.
+	if result, text := callText(t, session, "clio-run", map[string]any{"Command": "list-environments"}); !result.IsError ||
+		!strings.HasPrefix(text, "Error: 'command' is required") {
+		t.Errorf("Command = %q", text)
+	}
+}
+
 func TestUnknownToolNamesAreAnsweredWithTheNearestTools(t *testing.T) {
 	session := guardSession(t)
 	result, text := callText(t, session, "clio-run", map[string]any{"command": "set-sys-setting", "args": map[string]any{}})

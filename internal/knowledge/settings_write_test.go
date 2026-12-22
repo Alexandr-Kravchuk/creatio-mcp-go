@@ -186,3 +186,27 @@ func TestSettingsWriteWaitsForAnotherProcess(t *testing.T) {
 		t.Fatalf("the write did not wait for the other process: %v", settings.Features)
 	}
 }
+
+// clio reads its sections whatever their case and writes them back under one name.
+func TestSettingsWriteReusesASectionSpelledDifferently(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "appsettings.json")
+	if err := os.WriteFile(path, []byte(`{"Before": 1, "Features": {"Kept": true, "Tool-A": true}, "After": 2}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetFeature(path, "tool-a", false); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	root, err := ParseJSONObject(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	features := root.Object("features")
+	if got := strings.Join(root.Keys(), ","); got != "Before,features,After" || features == nil {
+		t.Fatalf("members %s in %s", got, data)
+	}
+	kept, _ := features.Get("Kept")
+	if changed, _ := features.Get("Tool-A"); kept != true || changed != false || len(features.Keys()) != 2 {
+		t.Fatalf("features in %s", data)
+	}
+}

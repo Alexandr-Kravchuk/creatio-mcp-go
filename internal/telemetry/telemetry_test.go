@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -155,5 +156,37 @@ func TestFlushUploadsToTheConfiguredEndpointOnly(t *testing.T) {
 	t.Setenv("CLIO_TELEMETRY_ENDPOINT", "")
 	if options := ResolveOptions(Settings{Enabled: &disabled}); options.Endpoint != "" {
 		t.Fatalf("settings telemetry.enabled=false must switch uploading off: %+v", options)
+	}
+}
+
+func TestServedContentIsStampedAsClioDoes(t *testing.T) {
+	stamped := func(meter *ServedContentMeter) string {
+		parts := []string{}
+		for _, attribute := range meter.attributes() {
+			if attribute.Value.IntValue != nil {
+				parts = append(parts, fmt.Sprintf("%s=%d", attribute.Key, *attribute.Value.IntValue))
+			} else {
+				parts = append(parts, attribute.Key+"="+*attribute.Value.StringValue)
+			}
+		}
+		return strings.Join(parts, " ")
+	}
+	var none *ServedContentMeter
+	meter := &ServedContentMeter{}
+	if stamped(none) != "" || stamped(meter) != "" {
+		t.Fatal("a process that served nothing stamps nothing")
+	}
+	meter.RecordGuidance("core-rules", "1.2.3", 10)
+	meter.RecordGuidance("core-rules", "", 10)
+	meter.RecordGuidance("", "", 5)
+	meter.RecordContract(7)
+	if got, want := stamped(meter), "guidance_reads=2 guidance_rereads=1 guidance_bytes=25 contract_reads=1 contract_bytes=7 guidance_library_version=1.2.3"; got != want {
+		t.Fatalf("stamped %s, want %s", got, want)
+	}
+	for _, version := range []string{"2.0.0-acme-bank", "1", "1.2.3.4.5", "1.2.1234567890"} {
+		meter.RecordGuidance("", version, 0)
+		if strings.Contains(stamped(meter), "guidance_library_version") {
+			t.Errorf("version %q must not be stamped", version)
+		}
 	}
 }

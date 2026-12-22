@@ -195,7 +195,7 @@ func pkgWriteRestart(ctx context.Context, target pkgWriteRestartTarget, waitRead
 	}
 	operation := restartOperations.begin(target.tenantKey, target.environmentName, operationDetails{})
 	var accepted atomic.Bool
-	result, finished, err := runLongOperation(ctx, target.tool, pkgWriteResponseDeadline(),
+	result, finished, err := runDetachedOperation(ctx, target.tool, pkgWriteResponseDeadline(),
 		func(ctx context.Context, _ func(string)) creatio.CommandResult {
 			client, failure := target.resolve()
 			if failure != nil {

@@ -52,6 +52,16 @@ func TestCompileStatusNotFoundListsTheCompilationHistory(t *testing.T) {
 	if _, ok := got["compilation-history-error"]; ok {
 		t.Fatalf("a read history carries no error: %#v", got)
 	}
+	// clio writes the lists it read even when they are empty: absent means the history was not read.
+	if older, sent := got["older-failures"].([]any); !sent || len(older) != 0 {
+		t.Fatalf("older-failures = %#v", got["older-failures"])
+	}
+	withHistoryReader(t, func(context.Context, *creatio.Client) (*creatio.CompilationHistoryReading, error) {
+		return &creatio.CompilationHistoryReading{CheckedUTC: checked}, nil
+	})
+	if empty, sent := invokeStatus(t, staticEnvironments(&creatio.Client{}), nil)["compilation-history"].([]any); !sent || len(empty) != 0 {
+		t.Fatalf("an empty history must be listed as empty: %#v", empty)
+	}
 }
 
 func TestCompileStatusNotFoundSaysWhyTheHistoryIsMissing(t *testing.T) {

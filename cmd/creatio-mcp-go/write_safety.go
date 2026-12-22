@@ -189,6 +189,18 @@ func attachDirectCallAdvisory(result *mcp.CallToolResult, requested, name string
 		"via-alias": renamed, "destructive": false, "correlation-id": newCorrelationID()}
 }
 
+// clioRunMembers keeps the two arguments clio-run binds. clio ignores any other member next to them, and
+// matches these two by exact spelling.
+func clioRunMembers(args map[string]any) map[string]any {
+	members := map[string]any{}
+	for _, name := range []string{"command", "args"} {
+		if value, sent := args[name]; sent {
+			members[name] = value
+		}
+	}
+	return members
+}
+
 // clioRunTarget resolves the executor's command the way clio's ClioRunExecutor does: a missing command is
 // recovered from the wrapped shape {"args":{"command":"x","args":{...}}} or {"args":{"command":"x",...}};
 // the executors themselves cannot be a target.
@@ -197,8 +209,9 @@ func clioRunTarget(input clioRunArgs) (string, map[string]any, error) {
 	if command == "" {
 		if wrapped, ok := args["command"].(string); ok && strings.TrimSpace(wrapped) != "" {
 			command = strings.TrimSpace(wrapped)
-			if inner, ok := args["args"].(map[string]any); ok {
-				args = inner
+			if inner, sent := args["args"]; sent {
+				// clioRunShapeError has refused anything but an object or null.
+				args, _ = inner.(map[string]any)
 			} else {
 				flat := make(map[string]any, len(args))
 				for key, value := range args {

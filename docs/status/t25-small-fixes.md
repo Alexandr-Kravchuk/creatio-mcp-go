@@ -136,7 +136,7 @@ changed; compare-contracts reports 20 unexplained rows, all on those seven tools
 - A direct call of a hidden tool that fails: clio appends "[clio] Attempted '<tool>' directly; it is not
   advertised in tools/list. Prefer the advertised executor next time: clio-run …" and prefixes
   "Error: tool '<tool>' failed:", this server prefixes "MCP tool '<tool>' failed:". Seen on
-  `get-fsm-mode`; the parity cases call these tools through `clio-run`.
+  `get-fsm-mode`; the parity cases call these tools through `clio-run`. (Both done in T28.)
 - clio does not unwrap `{"args": {...}}` for `get-fsm-mode` (a scalar-parameter tool), so
   `{"args": {"environmentName": "x"}}` is "missing a value for the required parameter"; this server
   unwraps it for every tool.

@@ -221,6 +221,14 @@ func contractNames(key string, value any) ([]string, error) {
 // With names: each contract complete (detail=full), short (detail=short) or, by default, fitted into clio's
 // reply budget, with per-name misses.
 func getToolContract(args map[string]any, legacyClient bool) (*mcp.CallToolResult, error) {
+	result, err := toolContractAnswer(args, legacyClient)
+	if err == nil {
+		servedContent.RecordContract(textBytes(result))
+	}
+	return result, err
+}
+
+func toolContractAnswer(args map[string]any, legacyClient bool) (*mcp.CallToolResult, error) {
 	args, err := unwrapArgs("get-tool-contract", args)
 	if err != nil {
 		return nil, err
@@ -497,7 +505,8 @@ func residentHandler(envs *environments, hostTools hiddenToolServices) mcp.ToolH
 // callHiddenTool is the one path every call of a served tool takes, directly by its own name (in either of
 // clio's argument shapes) or through clio-run / clio-run-destructive. A direct call to a tool that is not
 // read-only answers confirmation-required without running it, and a call without the tool's "args" is refused
-// (call_guard.go); a raised failure is reported with the caller's prefix and redacted; a failed result is
+// (call_guard.go); a raised failure is redacted and reported as clio's dispatcher reports it ("Error: tool '…'
+// failed: "), or with the caller's prefix for a direct call of a tool in clio's tools/list; a failed result is
 // redacted (failure_redaction.go); an executor call records what it dispatched in _meta, and a direct call to
 // a tool absent from clio's tools/list is told about the executor.
 func callHiddenTool(ctx context.Context, envs *environments, hostTools hiddenToolServices, name string, args map[string]any,
@@ -517,6 +526,13 @@ func callHiddenTool(ctx context.Context, envs *environments, hostTools hiddenToo
 		return runServedTool(ctx, envs, hostTools, name, args, progress, viaExecutor)
 	})
 	if err != nil {
+		if viaExecutor || !isClioResident(name) {
+			spelled := name
+			if typed := strings.TrimSpace(requested); strings.EqualFold(typed, name) {
+				spelled = typed // clio repeats the caller's spelling, and the new name of a renamed tool
+			}
+			failurePrefix = "Error: tool '" + spelled + "' failed: "
+		}
 		result = toolError(clioFailure(failurePrefix, err))
 	}
 	// clio's backstop runs on executor calls and on direct calls to tools absent from its tools/list; a tool
@@ -539,6 +555,9 @@ var progressOnlyTools = map[string]bool{"get-app-info": true, "list-app-sections
 // runServedTool checks the call's arguments the way clio does before a tool starts, then runs the tool.
 func runServedTool(ctx context.Context, envs *environments, hostTools hiddenToolServices, name string, args map[string]any,
 	progress func(float64, float64, string) error, viaExecutor bool) (*mcp.CallToolResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err // cancelled before the tool started: nothing runs
+	}
 	if err := missingArgs(envs, name, args, viaExecutor); err != nil {
 		return nil, err
 	}

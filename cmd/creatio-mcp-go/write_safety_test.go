@@ -323,6 +323,19 @@ func TestRunLongOperationProgressDeadlineAndCancellation(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || finished || !errors.Is(<-workSaw, context.Canceled) {
 		t.Fatalf("cancellation: finished %v err %v", finished, err)
 	}
+
+	abandoned, stopWaiting := context.WithCancel(context.Background())
+	stopWaiting()
+	goOn := make(chan struct{})
+	_, finished, err = runDetachedOperation(abandoned, "detached", time.Minute, func(ctx context.Context, _ func(string)) int {
+		<-goOn
+		workSaw <- ctx.Err()
+		return 0
+	})
+	close(goOn)
+	if workErr := <-workSaw; !errors.Is(err, context.Canceled) || finished || workErr != nil {
+		t.Fatalf("detached work: finished %v err %v, the work saw %v", finished, err, workErr)
+	}
 }
 
 func stringsOf(value any) []string {

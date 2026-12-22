@@ -180,6 +180,11 @@ func TestVerifyOAuthAppKeepsTheConfiguredSecretOnTheConfiguredIdentityService(t 
 	if result := client.VerifyOAuthApp(context.Background(), VerifyOAuthAppRequest{IdentityServerURL: identity.URL + "/"}); !result.Success || !result.Result.OK {
 		t.Fatalf("naming the configured IdentityService = %#v", result)
 	}
+	// Another path on that server is the same receiver; clio posts there, and the refused token is the verdict.
+	if result := client.VerifyOAuthApp(context.Background(), VerifyOAuthAppRequest{IdentityServerURL: identity.URL + "/other"}); !result.Success ||
+		result.Result.TokenAcquired || result.Result.IdentityServerURL != identity.URL+"/other" {
+		t.Fatalf("another path of the configured IdentityService = %#v", result)
+	}
 }
 
 func TestVerifyOAuthAppDoesNotFollowTokenRedirects(t *testing.T) {
@@ -195,5 +200,21 @@ func TestVerifyOAuthAppDoesNotFollowTokenRedirects(t *testing.T) {
 		VerifyOAuthAppRequest{ClientID: &id, ClientSecret: &key, IdentityServerURL: redirecting.URL})
 	if received || (result.Success && result.Result.TokenAcquired) {
 		t.Fatalf("token redirect followed: result = %#v, received = %v", result, received)
+	}
+}
+
+func TestOAuthCheckSameOriginComparesSchemeHostAndPort(t *testing.T) {
+	const configured = "https://identity.example.com/is"
+	for other, want := range map[string]bool{
+		"https://IDENTITY.example.com:443": true, "https://identity.example.com/any/path": true,
+		"http://identity.example.com/is": false, "https://identity.example.com:8443/is": false,
+		"https://identity.example.com.evil.example/is": false, "https://other.example.com/is": false, "": false,
+	} {
+		if got := oauthCheckSameOrigin(other, configured); got != want {
+			t.Errorf("%q: same origin = %v, want %v", other, got, want)
+		}
+	}
+	if oauthCheckSameOrigin("", "") {
+		t.Error("two unreadable URLs share no origin")
 	}
 }

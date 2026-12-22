@@ -272,3 +272,37 @@ func TestCompareOrdinalIgnoreCaseMatchesDotNet(t *testing.T) {
 		t.Fatal("case must be ignored")
 	}
 }
+
+// Creatio.Client answers with a header named after the cookie and prefers CRT_CSRF; newer Creatio sets only that one.
+func TestFormsSessionSendsTheCSRFTokenUnderItsCookiesName(t *testing.T) {
+	for _, c := range []struct {
+		cookies     map[string]string
+		crt, legacy string
+	}{
+		{map[string]string{"CRT_CSRF": "new"}, "new", ""},
+		{map[string]string{"CRT_CSRF": "new", "BPMCSRF": "old"}, "new", ""},
+		{map[string]string{"BPMCSRF": "old"}, "", "old"},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/Login") {
+				for name, value := range c.cookies {
+					http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/"})
+				}
+				_, _ = io.WriteString(w, `{"Code":0}`)
+				return
+			}
+			if crt, legacy := r.Header.Get("CRT_CSRF"), r.Header.Get("BPMCSRF"); crt != c.crt || legacy != c.legacy {
+				t.Errorf("cookies %v: CRT_CSRF %q, BPMCSRF %q", c.cookies, crt, legacy)
+			}
+			_, _ = io.WriteString(w, `{"success":true,"rows":[]}`)
+		}))
+		client, err := NewClient(Config{BaseURL: server.URL, Login: "example-user", Password: "replace-me"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.ListApps(context.Background()); err != nil {
+			t.Error(err)
+		}
+		server.Close()
+	}
+}

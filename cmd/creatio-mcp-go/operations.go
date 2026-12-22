@@ -7,7 +7,8 @@ package main
 //     (clio's McpProgressHeartbeat; CLIO_MCP_HEARTBEAT_INTERVAL_SECONDS overrides it);
 //   - response deadline: when the work outlives 150 s (CLIO_MCP_RESPONSE_DEADLINE_SECONDS) the call answers
 //     an in-progress notice and the work goes on in the background; the caller polls the status tool;
-//   - cancellation: a notifications/cancelled for the call before the deadline cancels the work's context;
+//   - cancellation: a notifications/cancelled for the call before the deadline cancels the work's context, except
+//     for the tools clio starts detached (runDetachedOperation): their work goes on, as past the deadline;
 //   - operation registry: compile-status and restart-status read clio's CompileOperationRegistry and
 //     RestartOperationRegistry records (same states, same fields), kept per environment for 5 minutes after
 //     finishing, at most 50 records, a running one never evicted.
@@ -101,12 +102,25 @@ func (c *progressChannel) send(message string) {
 // err is the caller's context error when the call was cancelled first; the work's context is then cancelled.
 func runLongOperation[T any](ctx context.Context, name string, deadline time.Duration,
 	work func(ctx context.Context, stage func(string)) T) (result T, finished bool, err error) {
+	return superviseOperation(ctx, name, deadline, true, work)
+}
+
+// runDetachedOperation is runLongOperation for the work clio starts with CancellationToken.None: a client that
+// stops waiting ends its call (err), not the operation, which Creatio is already running. work always starts, so a
+// reservation taken before the call is released by it.
+func runDetachedOperation[T any](ctx context.Context, name string, deadline time.Duration,
+	work func(ctx context.Context, stage func(string)) T) (result T, finished bool, err error) {
+	return superviseOperation(ctx, name, deadline, false, work)
+}
+
+func superviseOperation[T any](ctx context.Context, name string, deadline time.Duration, cancelStopsWork bool,
+	work func(ctx context.Context, stage func(string)) T) (result T, finished bool, err error) {
 	if deadline <= 0 {
 		deadline = durationFromEnv("CLIO_MCP_RESPONSE_DEADLINE_SECONDS", defaultResponseDeadline)
 	}
 	channel := &progressChannel{report: progressFrom(ctx)}
 	// The work outlives the call when the deadline passes, so it must not inherit the call's cancellation;
-	// a cancellation that arrives while the call still waits is forwarded below.
+	// a cancellation that arrives while the call still waits is forwarded below when it is to stop the work.
 	workCtx, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan T, 1)
 	go func() {
@@ -126,7 +140,9 @@ func runLongOperation[T any](ctx context.Context, name string, deadline time.Dur
 	case <-timer.C:
 		return result, false, nil
 	case <-ctx.Done():
-		cancelWork()
+		if cancelStopsWork {
+			cancelWork()
+		}
 		return result, false, ctx.Err()
 	}
 }

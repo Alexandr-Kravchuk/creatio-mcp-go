@@ -3,15 +3,15 @@ package main
 import "testing"
 
 func TestInstallProcessBuilderReservationAndAnnotations(t *testing.T) {
-	if !processInstallReserve("tenant-a") || processInstallReserve("tenant-a") || !processInstallReserve("tenant-b") {
-		t.Fatal("one configuration build per target")
+	if !pkgWriteReserveBuild("tenant-a") || pkgWriteReserveBuild("tenant-a") || !pkgWriteReserveBuild("tenant-b") {
+		t.Fatal("one configuration build per target, compile-creatio's included")
 	}
-	processInstallRelease("tenant-a")
-	processInstallRelease("tenant-b")
-	if !processInstallReserve("tenant-a") {
+	pkgWriteReleaseBuild("tenant-a")
+	pkgWriteReleaseBuild("tenant-b")
+	if !pkgWriteReserveBuild("tenant-a") {
 		t.Fatal("a released target must accept a new build")
 	}
-	processInstallRelease("tenant-a")
+	pkgWriteReleaseBuild("tenant-a")
 	if got := annotationsOf(processInstallTool); got.ReadOnly || !got.Destructive || !got.Idempotent || got.OpenWorld {
 		t.Fatalf("annotations %#v", got)
 	}

@@ -82,7 +82,7 @@ func init() {
 			return refusal, err
 		}
 		tenantKey := envs.tenantKey(name)
-		result, finished, err := runLongOperation(ctx, tool, pkgWriteResponseDeadline(),
+		result, finished, err := runDetachedOperation(ctx, tool, pkgWriteResponseDeadline(),
 			func(ctx context.Context, _ func(string)) creatio.CommandResult {
 				if !pkgWriteReserveBuild(tenantKey) {
 					return creatio.CommandFailure(fmt.Sprintf("A configuration build is already running on '%s' — either an earlier "+

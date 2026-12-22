@@ -20,7 +20,7 @@ import (
 // holdSession gives the client a forms session, so its next call sends the request without logging in.
 func holdSession(client *Client) {
 	client.generation = 1
-	client.session = &authSession{generation: 1, cookies: []*http.Cookie{{Name: ".ASPXAUTH", Value: "x"}}, csrf: "x"}
+	client.session = &authSession{generation: 1, cookies: []*http.Cookie{{Name: ".ASPXAUTH", Value: "x"}}, csrf: &http.Cookie{Name: "BPMCSRF", Value: "x"}}
 }
 
 type failingRoundTripper struct{ err error }

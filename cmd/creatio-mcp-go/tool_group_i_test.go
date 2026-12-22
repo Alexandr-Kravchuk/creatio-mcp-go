@@ -72,7 +72,7 @@ func TestGroupIToolsRefuseLikeClio(t *testing.T) {
 		{"get-sequence-context", map[string]any{"sequence-id": "{55555555-5555-5555-5555-555555555555}"},
 			"invalid-parameter-type: argument 'sequence-id' for MCP tool 'get-sequence-context' must be an object. Received an incompatible JSON value."},
 		{"get-sequence-context", map[string]any{"sequence-id": "00000000-0000-0000-0000-000000000000"},
-			"MCP tool 'get-sequence-context' failed: sequence-id must be a non-empty UUID."},
+			"Error: tool 'get-sequence-context' failed: sequence-id must be a non-empty UUID."},
 		{"get-email-template", map[string]any{},
 			"invalid-parameter-type: argument 'args' for MCP tool 'get-email-template' must be an object. Received an incompatible JSON value."},
 		{"describe-business-process", map[string]any{"process-name": 5},

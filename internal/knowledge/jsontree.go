@@ -70,6 +70,22 @@ func (o *JSONObject) FindFold(key string) (string, bool) {
 	return "", false
 }
 
+// Rename gives a member another name in place; it does nothing when the member is missing or the name is taken.
+func (o *JSONObject) Rename(from, to string) {
+	value, ok := o.values[from]
+	if _, taken := o.values[to]; !ok || taken {
+		return
+	}
+	delete(o.values, from)
+	o.values[to] = value
+	for i, existing := range o.keys {
+		if existing == from {
+			o.keys[i] = to
+			break
+		}
+	}
+}
+
 // EnsureObject returns the object member key, creating (or replacing a non-object value with) an empty one.
 func (o *JSONObject) EnsureObject(key string) *JSONObject {
 	if existing := o.Object(key); existing != nil {

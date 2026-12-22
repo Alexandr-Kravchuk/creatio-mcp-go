@@ -97,7 +97,8 @@ What the hints do, as in clio (measured against clio 8.1.0.134):
   `creatio.CommandResult` (`exit-code` + `execution-log-messages`): `NewCommandResult`, `CommandFailure`
   (exit 1, one Error), `CommandInfo` (exit 0, one Info: an in-progress notice).
 - A failure that clio raises (its tool throws): `return nil, err`. The dispatcher reports it as
-  `MCP tool '<name>' failed: <message>` (direct) or `Error: tool '<name>' failed: <message>` (clio-run).
+  `Error: tool '<name>' failed: <message>`, or as `MCP tool '<name>' failed: <message>` for a direct call of a tool
+  in clio's `tools/list`.
 
 ## Redaction
 
@@ -125,7 +126,7 @@ reads failures from the body (ClioGate, Data Forge). Routes are constants; an ar
 
 ```go
 op := compileOperations.begin(envs.tenantKey(name), name, operationDetails{PackageName: pkg})
-result, finished, err := runLongOperation(ctx, "compile-creatio", 0,
+result, finished, err := runDetachedOperation(ctx, "compile-creatio", 0,
 	func(ctx context.Context, stage func(string)) creatio.CommandResult {
 		stage("Compiling")
 		result := client.Compile(ctx, pkg)
@@ -133,19 +134,21 @@ result, finished, err := runLongOperation(ctx, "compile-creatio", 0,
 		return result
 	})
 if err != nil {
-	return nil, err // the caller cancelled; the work's context was cancelled too
+	return nil, err // the caller cancelled; the compile goes on
 }
 if !finished {
 	return structuredToolResult(creatio.CommandInfo("<clio's in-progress text naming op.ID>")), nil
 }
 ```
 
-`runLongOperation` sends `notifications/progress` on the caller's token (a stage line per `stage`, and a
-heartbeat every 15 s), answers after clio's 150 s response deadline while the work goes on, and cancels the
-work when the call is cancelled first. `compileOperations` / `restartOperations` are what `compile-status` /
-`restart-status` read: clio's states (`running`, `succeeded`/`failed`, `ready`/`timedout`), fields and
-retention (5 minutes after finishing, 50 records, running ones kept). `progressFrom(ctx)` gives a tool the
-raw progress reporter.
+`runDetachedOperation` sends `notifications/progress` on the caller's token (a stage line per `stage`, and a
+heartbeat every 15 s) and answers after clio's 150 s response deadline while the work goes on. The work also goes
+on when the client cancels the call, as in clio: use it for the compile, the restarts, the package installs and
+`create-app-section`. `runLongOperation` is the same for the other tools, but a cancelled call cancels its work.
+
+`compileOperations` / `restartOperations` are what `compile-status` / `restart-status` read: clio's states
+(`running`, `succeeded`/`failed`, `ready`/`timedout`), fields and retention (5 minutes after finishing, 50 records,
+running ones kept). `progressFrom(ctx)` gives a tool the raw progress reporter.
 
 Read tools need nothing of this: `withReadDeadline` (`read_deadline.go`) answers for a read that outlives 120 s
 (`CLIO_MCP_READ_DEADLINE_SECONDS`) with clio's `creatio-timeout` envelope and cancels the tool's context. The six reads
