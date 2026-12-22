@@ -26,11 +26,6 @@ const (
 const pageLintSafeHelperAdvice = "Move the helper to a client module listed in SCHEMA_DEPS, bind its argument in SCHEMA_ARGS, " +
 	"and call it from the preserved section (MCP guide: shared-client-logic)."
 
-// pageLintDesignerSummary is DesignerSafetySummary, the sentence clio puts into tool descriptions.
-const pageLintDesignerSummary = "Web page lint warns about extra factory-body statements and rejects direct section calls " +
-	"to factory declarations removed by Designer saves. Keep helpers in client modules " +
-	"declared in SCHEMA_DEPS/SCHEMA_ARGS; see get-guidance shared-client-logic. "
-
 // The limits of a walk and of a report.
 const (
 	pageLintMaxDepth           = 1000

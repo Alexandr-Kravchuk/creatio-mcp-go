@@ -35,8 +35,12 @@ all of it, in clio's order and with clio's texts, and the warning is gone. The s
   over the same bodies. The calls that differ all have one body, the first known difference below. Another 517 calls over
   47 pages with unusual numbers, dates and JSONH forms gave equal answers. Stored keys,
   inherited sources, mobile bases, process signatures and refused requests were compared the same way.
-- clio's own e2e suite without a stand: the same outcome, test by test, as with clio's server.
-- Not checked on a live stand: every e2e test that needs one is skipped without it.
+- clio's own e2e suite, 155 page tests, without a stand: the same outcome, test by test, as with clio's server.
+- The page tests of that suite which need a stand, against the fake Creatio: `PageSyncToolE2ETests` 32 of 32,
+  `PageUpdateToolE2ETests` 45 of 49. The other four fail with clio's server too: the fake has no second page and no
+  `create-page`, and the Designer Presence test looks its environment up in the settings of the user who runs it.
+- Not checked on a live stand: the Designer Presence event, a generated page of a new application, and anything the fake
+  answers differently from Creatio.
 
 ## An unchanged checksum after a save
 
@@ -47,7 +51,7 @@ equal answers. Two processes that save a page with no replacing schema at the sa
 ## Known differences
 
 - Nesting. clio's parser refuses a body when its stack runs out: at 378 nested arrays, 319 parentheses, 305 functions,
-  256 objects. This server has no such limit and refuses only what the lint finds too deep (about 1,000).
+  256 objects. This server refuses such a body with the lint's text, from about 1,000 levels; its parser stops at 12,000.
 - `newModifiedOn` and `conflictDetails.modifiedOn`: clio prints the date in its host's culture, this server the value
   Creatio sent.
 - SignalR presence uses the WebSockets transport only; clio falls back to the other two.

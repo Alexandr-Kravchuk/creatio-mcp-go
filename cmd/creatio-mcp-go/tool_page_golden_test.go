@@ -81,8 +81,9 @@ func TestPageToolsAnswerBodiesLikeClio(t *testing.T) {
 					{"update-page", missing(map[string]any{"schema-name": "UsrPage", "body": row.Body, "resources": pageGoldenResources}), row.Update},
 				} {
 					got := answer(tool.name, tool.args)
-					for attempt := 0; attempt < 5 && pageGoldenText(got) == `{"text":"[redacted]"}`; attempt++ {
-						// The redaction gives up after a second and hides the whole text; a loaded machine reaches that.
+					for attempt := 0; raceDetector && attempt < 5 && pageGoldenText(got) == `{"text":"[redacted]"}`; attempt++ {
+						// The redaction gives up after a second and hides the whole text. It needs under 0.1 s for the
+						// longest answer, but the race detector on a loaded machine can take longer.
 						got = answer(tool.name, tool.args)
 					}
 					if !reflect.DeepEqual(got, tool.want) {

@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"unicode/utf16"
@@ -53,14 +52,6 @@ type PageValidationOutcomes struct {
 	Errors   []string `json:"errors,omitzero"`
 	Warnings []string `json:"warnings,omitempty"`
 }
-
-var (
-	pageValidateRequiredMarkers  = []string{"SCHEMA_DEPS", "SCHEMA_ARGS", "SCHEMA_VIEW_CONFIG_DIFF", "SCHEMA_HANDLERS", "SCHEMA_CONVERTERS", "SCHEMA_VALIDATORS"}
-	pageValidateAlternatePairs   = [][2]string{{"SCHEMA_VIEW_MODEL_CONFIG_DIFF", "SCHEMA_VIEW_MODEL_CONFIG"}, {"SCHEMA_MODEL_CONFIG_DIFF", "SCHEMA_MODEL_CONFIG"}}
-	pageValidateJSONArrayMarkers = []string{"SCHEMA_VIEW_CONFIG_DIFF", "SCHEMA_DIFF", "SCHEMA_VIEW_MODEL_CONFIG_DIFF", "SCHEMA_MODEL_CONFIG_DIFF", "SCHEMA_DEPS"}
-	pageValidateJSONObjMarkers   = []string{"SCHEMA_VIEW_MODEL_CONFIG", "SCHEMA_MODEL_CONFIG"}
-	pageValidateJSObjectMarkers  = []string{"SCHEMA_CONVERTERS", "SCHEMA_VALIDATORS"}
-)
 
 // ValidatePage is clio's validate-page: a verdict on a Freedom UI page body without calling Creatio. err is an
 // exception clio lets escape the tool.
@@ -212,105 +203,6 @@ func pageValidateUTF8(data []byte) string {
 	return strings.ToValidUTF8(string(data), "�")
 }
 
-// pageValidateSyntaxMessage is clio's PageBodySyntaxValidator.FormatError: a 1-based line and column.
-func pageValidateSyntaxMessage(body string, err error) string {
-	message, offset := "Unexpected token", 0
-	var syntax classicPageSyntaxError
-	if errors.As(err, &syntax) {
-		message, offset = syntax.message, syntax.offset
-	}
-	line, column := 1, 0
-	runes := []rune(body)
-	for index := 0; index < offset && index < len(runes); index++ {
-		switch runes[index] {
-		case '\n', ' ', ' ':
-			line, column = line+1, 0
-		case '\r':
-			if index+1 < len(runes) && runes[index+1] == '\n' {
-				column++
-				continue
-			}
-			line, column = line+1, 0
-		default:
-			column += len(utf16.Encode([]rune{runes[index]}))
-		}
-	}
-	return fmt.Sprintf("JavaScript syntax error at line %d, column %d: %s. The body was NOT sent to Creatio.", line, column+1, message)
-}
-
-// pageValidateMarkerPatterns is clio's BuildMarkerPattern for every marker integrity looks for.
-var pageValidateMarkerPatterns = func() map[string]*regexp.Regexp {
-	patterns := map[string]*regexp.Regexp{}
-	markers := append([]string{}, pageValidateRequiredMarkers...)
-	for _, pair := range pageValidateAlternatePairs {
-		markers = append(markers, pair[0], pair[1])
-	}
-	for _, marker := range markers {
-		quoted := regexp.QuoteMeta(marker)
-		patterns[marker] = regexp.MustCompile(`(?s)/\*\*` + quoted + `\*/(.*?)/\*\*` + quoted + `\*/`)
-	}
-	return patterns
-}()
-
-func pageValidateHasMarker(body, marker string) bool {
-	return pageValidateMarkerPatterns[marker].MatchString(body)
-}
-
-// pageValidateMarkerIntegrity is clio's ValidateMarkerIntegrity: the missing marker names, in clio's order.
-func pageValidateMarkerIntegrity(body string) []string {
-	missing := []string{}
-	for _, marker := range pageValidateRequiredMarkers {
-		if !pageValidateHasMarker(body, marker) {
-			missing = append(missing, marker)
-		}
-	}
-	for _, pair := range pageValidateAlternatePairs {
-		if !pageValidateHasMarker(body, pair[0]) && !pageValidateHasMarker(body, pair[1]) {
-			missing = append(missing, pair[0]+" or "+pair[1])
-		}
-	}
-	return missing
-}
-
-// pageValidateMarkerContent is clio's ValidateMarkerContent without the handler-structure rules: JSON
-// sections must parse (comments and trailing commas allowed), object sections must stay object literals.
-func pageValidateMarkerContent(body string) []string {
-	for _, group := range [][]string{pageValidateJSONArrayMarkers, pageValidateJSONObjMarkers} {
-		for _, marker := range group {
-			content, ok := readPageSection(body, marker)
-			if !ok {
-				continue
-			}
-			if err := pageValidateJSON(content); err != nil {
-				return []string{fmt.Sprintf("Invalid JSON in %s: %s", marker, err.Error())}
-			}
-		}
-	}
-	problems := []string{}
-	for _, marker := range pageValidateJSObjectMarkers {
-		content, ok := readPageSection(body, marker)
-		if !ok {
-			continue
-		}
-		trimmed := strings.TrimSpace(content)
-		if trimmed == "" || !strings.HasPrefix(trimmed, "{") || !strings.HasSuffix(trimmed, "}") {
-			problems = append(problems, fmt.Sprintf("Invalid JavaScript object section in %s: section must remain an object literal.", marker))
-			continue
-		}
-		if failure := pageValidateBracketSyntax("const __clioSection = " + trimmed + ";"); failure != "" {
-			problems = append(problems, fmt.Sprintf("Invalid JavaScript object section in %s: %s", marker, failure))
-		}
-	}
-	return problems
-}
-
-// pageValidateJSON parses a section as clio does: strict JSON except that trailing commas are allowed.
-// Comments are rejected, as they are by clio on a live stand.
-func pageValidateJSON(content string) error {
-	_, err := pageValidateCleanJSON(content)
-	return err
-}
-
 // pageValidateCleanJSON removes comments and trailing commas (System.Text.Json's JsonCommentHandling.Skip and
 // AllowTrailingCommas, which clio 8.1.0.142 parses the sections with) and returns strict JSON that decodes.
 // An unterminated block comment is left in place, so the decode fails as clio's parse does.
@@ -455,26 +347,4 @@ func pageValidateBracketSyntax(text string) string {
 		return fmt.Sprintf("Unclosed '%c' at position %d.", rune(top.bracket), top.position)
 	}
 	return ""
-}
-
-// pageValidateResourcesValid is clio's TryParseResources: absent or blank is fine, otherwise a JSON object
-// whose values are all strings.
-func pageValidateResourcesValid(resources string) bool {
-	if strings.TrimSpace(resources) == "" {
-		return true
-	}
-	cleaned, err := pageValidateCleanJSON(resources)
-	if err != nil {
-		return false
-	}
-	var object map[string]any
-	if json.Unmarshal([]byte(cleaned), &object) != nil || object == nil {
-		return false
-	}
-	for _, value := range object {
-		if _, isString := value.(string); !isString {
-			return false
-		}
-	}
-	return true
 }
