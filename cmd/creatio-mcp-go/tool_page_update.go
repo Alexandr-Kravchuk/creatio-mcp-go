@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/creatio"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// update-page: clio's PageUpdateTool. The offline gates run first; then the .clio-pages baseline arms the
+// update-page: clio's PageUpdateTool. The body is checked first; then the .clio-pages baseline arms the
 // conflict check, the command saves, and the baseline is refreshed from the post-save checksum.
 func init() {
 	registerTool(map[string]any{"name": "update-page"}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
@@ -32,22 +33,23 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return structuredToolResult(updatePage(ctx, client, failure, &request, outputDirectory, verify, includeOperations)), nil
+		response, err := updatePage(ctx, client, failure, &request, outputDirectory, verify, includeOperations)
+		if err != nil {
+			return nil, err
+		}
+		return structuredToolResult(response), nil
 	}, withAnnotations(toolAnnotations{ReadOnly: false, Destructive: true, Idempotent: false, OpenWorld: false}))
 }
 
 func updatePage(ctx context.Context, client *creatio.Client, failure error, request *creatio.PageUpdateRequest,
-	outputDirectory string, verify bool, includeOperations *bool) creatio.PageUpdateResponse {
-	preflight := creatio.PageUpdateCheck(request)
+	outputDirectory string, verify bool, includeOperations *bool) (creatio.PageUpdateResponse, error) {
+	preflight, err := creatio.PageUpdateCheck(ctx, creatio.PageWriteTarget{Client: client, Failure: failure}, request)
+	if err != nil {
+		return creatio.PageUpdateResponse{}, err
+	}
 	if preflight.Failure != nil {
-		response := *preflight.Failure
-		// clio probes the environment only when the call names one (an environment-name or a uri).
-		named := strings.TrimSpace(request.EnvironmentName) != "" || strings.TrimSpace(request.EnvironmentURI) != ""
-		if preflight.SyntaxOnly && failure != nil && named {
-			response = creatio.PageUpdateResponse{Error: failure.Error()}
-		}
-		response.MarkDryRunFailure(request.DryRun, request.SchemaName)
-		return response
+		preflight.Failure.MarkDryRunFailure(request.DryRun, request.SchemaName)
+		return *preflight.Failure, nil
 	}
 	// The baseline is armed before the environment is resolved, so its diagnostics survive an unusable environment.
 	metaPath, refresh, baselineWarning := client.ArmPageBaseline(request, outputDirectory)
@@ -61,26 +63,22 @@ func updatePage(ctx context.Context, client *creatio.Client, failure error, requ
 		}
 	}
 	creatio.AttachPageWriteDigest(request, &response)
-	if response.ContentValidationFailure && !strings.Contains(response.Error, creatio.PageWriteEscapeHatchHint) {
-		response.Error += creatio.PageWriteEscapeHatchHint
+	if response.ContentValidationFailure {
+		response.Error = creatio.PageWithEscapeHatch(response.Error)
 	}
 	refreshWarning := ""
 	if (refresh || request.ConditionalBaselineApplied()) && response.Success && !request.DryRun {
 		refreshWarning = creatio.RefreshPageBaseline(metaPath, request, &response)
 	}
-	warnings := append(append([]string{}, preflight.Warnings...), response.Warnings...)
+	response.Warnings = slices.Concat(preflight.Warnings, response.Warnings, preflight.LintWarnings)
 	for _, warning := range []string{creatio.PageBaselineWarning(baselineWarning, request, response.Success), refreshWarning} {
 		if strings.TrimSpace(warning) != "" {
-			warnings = append(warnings, warning)
+			response.Warnings = append(response.Warnings, warning)
 		}
 	}
-	response.Warnings = nil
-	if len(warnings) > 0 {
-		response.Warnings = warnings
-	}
-	creatio.PageWriteSucceededWithGap(&response, request.Validate)
+	request.FinishPageWarnings(&response)
 	response.MarkDryRunFailure(request.DryRun, request.SchemaName)
-	return response
+	return response, nil
 }
 
 // pageWriteArgText reads a string argument from the flat or wrapped arguments, or "" when absent.

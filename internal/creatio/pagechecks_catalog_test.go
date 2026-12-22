@@ -129,47 +129,6 @@ func TestPageCheckMobilePageWithoutAPage(t *testing.T) {
 	}
 }
 
-func TestPageCheckMergedConfig(t *testing.T) {
-	const degraded = "the mobile apply oracle falls back to the insert-path-seeded base and the data-source check reports that it did not run."
-	found := pageCheckPageRead{Found: true, Config: pageCheckBase{ViewModel: "{}", Model: `{"a":1}`}}
-	for _, test := range []struct {
-		name, mode string
-		page       pageCheckPageRead
-		err        error
-		excluded   bool
-		want       pageCheckBase
-		warnings   []string
-	}{
-		{"replace", "", found, nil, true, found.Config, nil},
-		{"append", "Append", found, nil, false, found.Config, nil},
-		{"no bundle", "replace", pageCheckPageRead{}, nil, true, pageCheckBase{}, []string{"Validation base for 'UsrPage' could not be resolved (no bundle returned); " + degraded}},
-		{"not found", "", pageCheckPageRead{Reason: "Page 'UsrPage' not found"}, nil, true, pageCheckBase{}, []string{"Validation base for 'UsrPage' could not be resolved (Page 'UsrPage' not found); " + degraded}},
-		{"denied", "", pageCheckPageRead{}, errors.New("UNAUTHORIZED"), true, pageCheckBase{}, []string{"Validation base for 'UsrPage' could not be resolved: ACCESS DENIED (UNAUTHORIZED) — check the environment credentials/permissions; " + degraded}},
-		{"failed", "", pageCheckPageRead{}, errors.New("timed out, password=secret"), true, pageCheckBase{}, []string{"Validation base for 'UsrPage' failed to resolve: timed out, password=[redacted]; " + degraded}},
-		{"cancelled", "", pageCheckPageRead{}, context.Canceled, true, pageCheckBase{}, nil},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var warnings []string
-			got := pageRuleMergedConfig("UsrPage", test.mode, func(excludeOwnBody bool) (pageCheckPageRead, error) {
-				if excludeOwnBody != test.excluded {
-					t.Errorf("excludeOwnBody = %v", excludeOwnBody)
-				}
-				return test.page, test.err
-			}, func(message string) { warnings = append(warnings, message) })
-			if got != test.want || !slices.Equal(warnings, test.warnings) {
-				t.Errorf("got %+v and %q", got, warnings)
-			}
-		})
-	}
-	unread := func(bool) (pageCheckPageRead, error) { return found, errors.New("no page") }
-	if got := pageRuleMergedConfig("UsrPage", "", unread, nil); got != (pageCheckBase{}) {
-		t.Errorf("a failed read without a log resolves to %+v", got)
-	}
-	if got := pageRuleMergedConfig(" ", "", func(bool) (pageCheckPageRead, error) { t.Error("read"); return found, nil }, nil); got != (pageCheckBase{}) {
-		t.Errorf("a blank name resolves to %+v", got)
-	}
-}
-
 func TestPageCheckSlotlessPlacementTexts(t *testing.T) {
 	diff, _ := pageCheckParseArray(`[{"operation":"insert","name":"New","parentName":"Main"},{"operation":"move","name":"Old","parentName":"Main","nameTo":"Other"}]`)
 	placements := pageRuleFindSlotlessPlacements(diff)

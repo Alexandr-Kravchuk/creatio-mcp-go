@@ -125,7 +125,7 @@ chunking of streamed installation logs, and the second side finding a stand-wide
 Known differences that are server differences, not stand values:
 
 - `update-page` / `sync-pages` warnings: this server adds `PageWriteValidationGapWarning` (it runs a declared subset
-  of clio's page validation; see `clio-comparison-2026-10-20.md`).
+  of clio's page validation; see `clio-comparison-2026-10-20.md`). *(Closed: [page validation](page-validation-status.md).)*
 - `newModifiedOn` / `conflictDetails.modifiedOn`: clio formats the date through .NET in the host culture.
 
 Not ported, found while porting the digests (no live scenario reaches them): the process-parameter mapping warnings

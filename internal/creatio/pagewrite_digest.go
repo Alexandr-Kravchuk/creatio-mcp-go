@@ -38,8 +38,12 @@ func BuildPageWriteDigest(body string, appendMode, validationRan bool, projectio
 	add("modelConfigDiff", countItems(parsed.modelConfigDiff))
 	handlers, _ := handlerInfo(strings.TrimSpace(parsed.handlers))
 	add("handlers", handlers)
+	operations, err := pageViewConfigOps(parsed)
+	if err != nil {
+		return nil
+	}
 	lines := []string{}
-	for _, operation := range pageViewConfigOps(parsed) {
+	for _, operation := range operations {
 		lines = append(lines, pageWriteDigestLine(operation))
 	}
 	digest := &PageWriteDigest{Validation: "skipped", Basis: "body"}

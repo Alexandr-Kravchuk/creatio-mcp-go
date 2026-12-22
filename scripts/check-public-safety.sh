@@ -27,6 +27,8 @@ host_matches=$(printf '%s\n' "$host_matches" | rg -v '^internal/creatio/odatawri
 host_matches=$(printf '%s\n' "$host_matches" | rg -v '^internal/pagesmoke/scripts_gen\.go:[0-9]+:i\.test$' || true)
 # The oracle test project references the .NET test SDK NuGet package by its id: a package id, not a host.
 host_matches=$(printf '%s\n' "$host_matches" | rg -v '^scripts/mobileguide-oracle/oracle-tests\.csproj:[0-9]+:Microsoft\.NET\.Test$' || true)
+# Go's local time zone and the condition of a parsed JavaScript statement are member accesses, not hosts.
+host_matches=$(printf '%s\n' "$host_matches" | rg -v '^internal/creatio/(pagechecks_json\.go:[0-9]+:moment\.Local|pagechecks_oracle_test\.go:[0-9]+:time\.Local|pagerules_lint\.go:[0-9]+:parent\.Test)$' || true)
 if [[ -n "$host_matches" ]]; then
   printf '%s\n' "$host_matches" >&2
   echo "possible non-public hostname found" >&2

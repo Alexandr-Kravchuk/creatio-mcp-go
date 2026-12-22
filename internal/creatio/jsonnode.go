@@ -125,6 +125,8 @@ func (n *jnode) stringValue() *string {
 	case jkString, jkInteger, jkFloat:
 		value := n.text
 		return &value
+	case pageCheckDate:
+		return pageCheckValue(n)
 	case jkBool:
 		value := "False"
 		if n.flag {
@@ -132,7 +134,11 @@ func (n *jnode) stringValue() *string {
 		}
 		return &value
 	}
-	panic(applierFault{message: "Cannot cast Newtonsoft.Json.Linq.JObject to Newtonsoft.Json.Linq.JToken."})
+	container := "JObject"
+	if n.kind == jkArray {
+		container = "JArray"
+	}
+	panic(applierFault{message: "Cannot cast Newtonsoft.Json.Linq." + container + " to Newtonsoft.Json.Linq.JToken."})
 }
 
 // str is stringValue with nil read as an empty string.
@@ -225,39 +231,43 @@ func readJNode(decoder *json.Decoder) (*jnode, error) {
 
 func numberNode(text string) *jnode {
 	if !strings.ContainsAny(text, ".eE") {
+		if text == "-0" {
+			text = "0"
+		}
 		return &jnode{kind: jkInteger, text: text}
 	}
 	value, err := strconv.ParseFloat(text, 64)
-	if err != nil {
+	if err != nil && !math.IsInf(value, 0) {
 		return &jnode{kind: jkFloat, text: text}
 	}
 	return &jnode{kind: jkFloat, text: dotnetDouble(value)}
 }
 
-// dotnetDouble formats a double as Newtonsoft writes it: .NET's shortest round-trip text, scientific below
-// 1E-05 and from 1E+15, with ".0" appended to a value that would otherwise read as an integer.
+// dotnetDouble formats a double as Newtonsoft writes it: its .NET text, with ".0" when that reads as an integer.
 func dotnetDouble(value float64) string {
-	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return strconv.FormatFloat(value, 'g', -1, 64)
+	text := dotnetDoubleText(value)
+	if strings.ContainsAny(text, ".ENy") {
+		return text
 	}
-	absolute := math.Abs(value)
-	var text string
-	if absolute != 0 && (absolute < 1e-5 || absolute >= 1e15) {
-		text = strconv.FormatFloat(value, 'E', -1, 64)
-		mantissa, exponent, _ := strings.Cut(text, "E")
-		sign := exponent[:1]
-		digits := strings.TrimLeft(exponent[1:], "0")
-		for len(digits) < 2 {
-			digits = "0" + digits
-		}
-		text = mantissa + "E" + sign + digits
-	} else {
-		text = strconv.FormatFloat(value, 'f', -1, 64)
+	return text + ".0"
+}
+
+// dotnetDoubleText is double.ToString(): the shortest digits that read back, scientific from 1E-05 down and
+// from 1E+17 up.
+func dotnetDoubleText(value float64) string {
+	switch {
+	case math.IsNaN(value):
+		return "NaN"
+	case math.IsInf(value, 0):
+		return strings.TrimPrefix(strconv.FormatFloat(value, 'f', -1, 64), "+") + "inity"
 	}
-	if !strings.ContainsAny(text, ".E") {
-		text += ".0"
+	text := strconv.FormatFloat(value, 'E', -1, 64)
+	mantissa, power, _ := strings.Cut(text, "E")
+	exponent, _ := strconv.Atoi(power)
+	if value == 0 || exponent >= -4 && exponent <= 16 {
+		return strconv.FormatFloat(value, 'f', -1, 64)
 	}
-	return text
+	return fmt.Sprintf("%sE%+03d", mantissa, exponent)
 }
 
 // newtonsoftJSON writes compact JSON with Newtonsoft's escaping (quotes, backslash and control characters).
@@ -287,6 +297,11 @@ func (n *jnode) writeJSON(buffer *bytes.Buffer, stj bool) {
 	case jkBool:
 		buffer.WriteString(strconv.FormatBool(n.flag))
 	case jkInteger, jkFloat:
+		if strings.ContainsAny(n.text, "Ny") {
+			// NaN and the infinities are not JSON numbers; Newtonsoft writes them as strings.
+			writeJSONString(buffer, n.text, stj)
+			return
+		}
 		buffer.WriteString(n.text)
 	case jkString:
 		writeJSONString(buffer, n.text, stj)

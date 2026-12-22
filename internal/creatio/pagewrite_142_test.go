@@ -141,7 +141,7 @@ func TestSyncPagesReturnsTheDigestOfTheSavedBody(t *testing.T) {
 	server := groupCServer(t, stand.handle)
 	defer server.Close()
 	request := PageSyncRequest{Validate: true, Pages: []PageSyncPageInput{{SchemaName: "UsrP", Body: pageWriteTestPage(pageWriteLabel)}}}
-	response := newFormsTestClient(t, server.URL).SyncPages(context.Background(), request, PageSyncPrepass(request))
+	response := mustSyncBatch(t, PageWriteTarget{Client: newFormsTestClient(t, server.URL)}, request).Save(context.Background())
 	if !response.Success || response.Pages[0].Digest == nil {
 		t.Fatalf("response %#v", response)
 	}

@@ -3,6 +3,7 @@ package creatio
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -276,27 +277,44 @@ func TestUpdatePageRejectsAnUnresolvedParent(t *testing.T) {
 	}
 }
 
+func mustCheckUpdate(t *testing.T, target PageWriteTarget, request *PageUpdateRequest) PageUpdatePreflight {
+	t.Helper()
+	preflight, err := PageUpdateCheck(context.Background(), target, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return preflight
+}
+
+func mustSyncBatch(t *testing.T, target PageWriteTarget, request PageSyncRequest) *PageSyncBatch {
+	t.Helper()
+	batch, err := NewPageSyncBatch(context.Background(), target, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return batch
+}
+
 func TestPageUpdateCheckOrdersItsGates(t *testing.T) {
 	cases := []struct {
 		request PageUpdateRequest
 		want    string
-		syntax  bool
 	}{
-		{PageUpdateRequest{}, "Either 'body' or 'body-file' must provide page body content.", false},
-		{PageUpdateRequest{BodyFile: "/no/such/file.js"}, "File not found: /no/such/file.js", false},
-		{PageUpdateRequest{Mode: "append", Body: "/**SCHEMA_MODEL_CONFIG*/{}/**SCHEMA_MODEL_CONFIG*/"}, "Append merge cannot use this body: " + pageWriteWebIncomingFullConfig + " See docs://mcp/guides/page-modification for the append diff-form contract.", false},
-		{PageUpdateRequest{Body: "define(", Validate: true}, "JavaScript syntax error at line 1, column 8: Unexpected end of input. The body was NOT sent to Creatio.", true},
-		{PageUpdateRequest{Body: "define(", Validate: true, Resources: "[1]"}, pageWriteInvalidResources, false},
+		{PageUpdateRequest{}, "Either 'body' or 'body-file' must provide page body content."},
+		{PageUpdateRequest{BodyFile: "/no/such/file.js"}, "File not found: /no/such/file.js"},
+		{PageUpdateRequest{Mode: "append", Body: "/**SCHEMA_MODEL_CONFIG*/{}/**SCHEMA_MODEL_CONFIG*/"}, "Append merge cannot use this body: " + pageWriteWebIncomingFullConfig + " See docs://mcp/guides/page-modification for the append diff-form contract."},
+		{PageUpdateRequest{Body: "define(", Validate: true}, "JavaScript syntax error at line 1, column 8: Unexpected end of input. The body was NOT sent to Creatio."},
+		{PageUpdateRequest{Body: "define(", Validate: true, Resources: "[1]"}, pageWriteInvalidResources},
 	}
 	for _, item := range cases {
 		request := item.request
-		result := PageUpdateCheck(&request)
-		if result.Failure == nil || result.Failure.Error != item.want || result.SyntaxOnly != item.syntax {
+		result := mustCheckUpdate(t, PageWriteTarget{}, &request)
+		if result.Failure == nil || result.Failure.Error != item.want {
 			t.Errorf("%#v: %#v", item.request, result)
 		}
 	}
 	request := PageUpdateRequest{Body: pageWriteTestPage("[]"), Force: true}
-	if result := PageUpdateCheck(&request); result.Failure != nil || len(result.Warnings) != 1 || result.Warnings[0] != PageWriteForceValidateAdvisory {
+	if result := mustCheckUpdate(t, PageWriteTarget{}, &request); result.Failure != nil || len(result.Warnings) != 1 || result.Warnings[0] != PageWriteForceValidateAdvisory {
 		t.Fatalf("advisory %#v", result)
 	}
 }
@@ -336,17 +354,33 @@ func TestSyncPagesAnswersOfflineFailuresAndSavesTheRest(t *testing.T) {
 		{SchemaName: "UsrNoMarkers", Body: "define('x', [], function() { return {}; });"},
 		{SchemaName: "UsrP", Body: pageWriteTestPage("[]")},
 	}}
-	results := PageSyncPrepass(request)
+	batch := mustSyncBatch(t, PageWriteTarget{Client: newFormsTestClient(t, server.URL)}, request)
+	results := batch.results
 	if results[0] == nil || results[1] == nil || results[2] != nil || !strings.HasPrefix(results[1].Error, "Client-side validation failed: SCHEMA_DEPS") {
 		t.Fatalf("prepass %#v %#v", results[0], results[1])
 	}
-	response := newFormsTestClient(t, server.URL).SyncPages(context.Background(), request, results)
+	response := batch.Save(context.Background())
 	if response.Success || len(response.Pages) != 3 || !response.Pages[2].Success || stand.saved == nil ||
 		!strings.Contains(response.Pages[2].Validation.Warnings[0], "External-modification detection did not run") {
 		t.Fatalf("response %#v", response)
 	}
-	failed := PageSyncFillPending(PageSyncPrepass(request), request, "Environment 'x' not found")
+	failed := mustSyncBatch(t, PageWriteTarget{Failure: errors.New("Environment 'x' not found")}, request).Fail("Environment 'x' not found")
 	if failed.Pages[2].Error != "Environment 'x' not found" || failed.Success {
 		t.Fatalf("fill %#v", failed)
+	}
+}
+
+func init() {
+	pageRuleCalls["ResourceStringHelper.CleanAndMerge"] = func(args pageRuleArgs) any {
+		var existing *jnode
+		if text := args.optional("localizableStrings"); text != nil {
+			existing, _ = parseJNode([]byte(*text))
+		}
+		var resources *pageWriteResources
+		if node, _ := parseJNode(args["resources"]); node.isObject() {
+			resources = &pageWriteResources{keys: node.keys, values: args.stringMap("resources")}
+		}
+		merged, registered := pageWriteCleanAndMerge(existing, resources, args.list("bodyKeys"), newPageRuleSet(false, args.list("dsBoundKeys")...))
+		return []any{newtonsoftIndented(merged), registered}
 	}
 }

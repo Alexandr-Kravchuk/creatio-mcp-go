@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -33,7 +34,9 @@ type PageGetResult struct {
 	Page     *PageMetadata     `json:"page,omitempty"`
 	Files    *PageFiles        `json:"files,omitempty"`
 	Editable *PageEditableInfo `json:"editable,omitempty"`
-	Error    string            `json:"error,omitempty"`
+	// Warnings name the operations get-page left out because the platform rejects them.
+	Warnings []string `json:"warnings,omitempty"`
+	Error    string   `json:"error,omitempty"`
 
 	bundle   *jnode
 	rawBody  string
@@ -126,114 +129,192 @@ type pageLayer struct {
 	Caption *jnode
 }
 
-// GetPage reads a Freedom UI page the way clio's get-page does: SysSchema metadata, the design package,
-// the designer hierarchy from ClientUnitSchemaDesignerService, then a summary of the editable schema's own body.
-func (c *Client) GetPage(ctx context.Context, input PageGetRequest) PageGetResult {
-	schemaName := input.SchemaName
+// pageView is a page read from the designer: its hierarchy (HEAD first), the bundle merged from it and the
+// layer a save writes.
+type pageView struct {
+	metadata                        map[string]json.RawMessage
+	designPackageUID, rootSchemaUID string
+	hierarchy                       []pageLayer
+	// parts are what the bundle was built from, without the operations named in warnings.
+	parts    []pageBundlePart
+	bundle   *jnode
+	warnings []string
+	// editable is the design package's layer; nil when a save would create it.
+	editable *pageLayer
+	summary  *PageOwnBodyStats
+}
+
+// readPageView reads a page the way clio's get-page does: SysSchema metadata, the design package, the designer
+// hierarchy from ClientUnitSchemaDesignerService, then a summary of the editable schema's own body.
+func (c *Client) readPageView(ctx context.Context, schemaName string) (*pageView, error) {
 	if strings.TrimSpace(schemaName) == "" {
-		return PageGetResult{Error: "schemaName is required"}
+		return nil, errors.New("schemaName is required")
 	}
 	metadata, err := c.pageSchemaRow(ctx, schemaName)
 	if err != nil {
-		return PageGetResult{Error: err.Error()}
+		return nil, err
 	}
+	view := &pageView{metadata: metadata}
 	schemaUID, packageUID := rowText(metadata, "UId"), rowText(metadata, "PackageUId")
 	if strings.TrimSpace(schemaUID) == "" || strings.TrimSpace(packageUID) == "" {
-		return PageGetResult{Error: fmt.Sprintf("Schema '%s' metadata is missing package or schema identifiers", schemaName)}
+		return nil, fmt.Errorf("Schema '%s' metadata is missing package or schema identifiers", schemaName)
 	}
-	designPackageUID := c.pageDesignPackageUID(ctx, schemaUID)
-	if strings.TrimSpace(designPackageUID) == "" {
-		designPackageUID = packageUID
+	view.designPackageUID = c.pageDesignPackageUID(ctx, schemaUID)
+	if strings.TrimSpace(view.designPackageUID) == "" {
+		view.designPackageUID = packageUID
 	}
-	hierarchy, err := c.pageLayers(ctx, schemaUID, designPackageUID)
-	if err != nil {
+	if view.hierarchy, err = c.pageLayers(ctx, schemaUID, view.designPackageUID); err != nil {
 		message := fmt.Sprintf("Failed to load hierarchy for '%s': %s", schemaName, err.Error())
 		if strings.Contains(strings.ToLower(message), strings.ToLower("Incorrect syntax near ')'")) {
 			message += pageHierarchyRecoveryHint
 		}
-		return PageGetResult{Error: message}
+		return nil, errors.New(message)
 	}
-	if len(hierarchy) == 0 {
-		return PageGetResult{Error: fmt.Sprintf("Schema '%s' hierarchy is empty", schemaName)}
+	if len(view.hierarchy) == 0 {
+		return nil, fmt.Errorf("Schema '%s' hierarchy is empty", schemaName)
 	}
-	rootSchemaUID := schemaUID
-	for index := len(hierarchy) - 1; index >= 0; index-- {
-		if strings.EqualFold(hierarchy[index].Name, schemaName) {
-			rootSchemaUID = hierarchy[index].UID
+	view.rootSchemaUID = schemaUID
+	for index := len(view.hierarchy) - 1; index >= 0; index-- {
+		if strings.EqualFold(view.hierarchy[index].Name, schemaName) {
+			view.rootSchemaUID = view.hierarchy[index].UID
 			break
 		}
 	}
-	if !strings.EqualFold(rootSchemaUID, schemaUID) {
-		full, err := c.pageLayers(ctx, rootSchemaUID, designPackageUID)
+	if !strings.EqualFold(view.rootSchemaUID, schemaUID) {
+		full, err := c.pageLayers(ctx, view.rootSchemaUID, view.designPackageUID)
 		if err != nil {
-			return PageGetResult{Error: err.Error()}
+			return nil, err
 		}
 		if len(full) > 0 {
-			hierarchy = full
+			view.hierarchy = full
 		}
 	}
-	current := hierarchy[0]
-	parts := make([]pageBundlePart, 0, len(hierarchy))
-	for _, schema := range hierarchy {
+	for _, schema := range view.hierarchy {
 		parsed := emptyParsedPageBody()
 		if schema.Body != nil {
 			if parsed, err = parsePageBody(*schema.Body); err != nil {
-				return PageGetResult{Error: err.Error()}
+				return nil, err
 			}
 		}
-		parts = append(parts, pageBundlePart{schema: schema, parsed: parsed})
+		view.parts = append(view.parts, pageBundlePart{schema: schema, parsed: parsed})
 	}
-	bundle, err := safePageBundle(parts, schemaName)
-	if err != nil {
-		return PageGetResult{Error: err.Error()}
+	if err := view.build(schemaName); err != nil {
+		return nil, err
 	}
-	designPackageName := c.pagePackageName(ctx, designPackageUID)
-	var editable *pageLayer
-	for index := range hierarchy {
-		if strings.EqualFold(hierarchy[index].PackageUID, designPackageUID) {
-			editable = &hierarchy[index]
+	for index := range view.hierarchy {
+		if strings.EqualFold(view.hierarchy[index].PackageUID, view.designPackageUID) {
+			view.editable = &view.hierarchy[index]
 			break
 		}
 	}
-	if editable == nil && strings.TrimSpace(designPackageUID) != "" {
-		editable = c.replacingSchemaInPackage(ctx, schemaName, designPackageUID)
+	if view.editable == nil && strings.TrimSpace(view.designPackageUID) != "" {
+		view.editable = c.replacingSchemaInPackage(ctx, schemaName, view.designPackageUID)
 	}
-	willCreate := editable == nil && strings.TrimSpace(designPackageUID) != "" && !strings.EqualFold(designPackageUID, current.PackageUID)
-	summarySource := current
-	if editable != nil {
-		summarySource = *editable
+	source := view.hierarchy[0]
+	if view.editable != nil {
+		source = *view.editable
 	}
-	summary, err := ownBodySummary(summarySource)
+	view.summary, err = ownBodySummary(source)
+	return view, err
+}
+
+// build merges the parts into the bundle. An older clio saved an insert or a move that names a parent but no
+// slot, and the platform rejects such a page. The page must stay readable to be repaired, so exactly the
+// operation a rejection names is left out and reported, until the bundle builds or fails for another reason.
+func (v *pageView) build(schemaName string) error {
+	for {
+		bundle, rejection, err := mergePageBundle(v.parts, schemaName)
+		if err == nil {
+			v.bundle = bundle
+			return nil
+		}
+		if rejection == "" || !v.dropRejected(rejection) {
+			return err
+		}
+	}
+}
+
+func (v *pageView) dropRejected(rejection string) bool {
+	dropped := false
+	parts := slices.Clone(v.parts)
+	for index, part := range parts {
+		rejected := map[int]bool{}
+		for _, placement := range pageRuleFindSlotlessPlacements(part.parsed.viewConfigDiff) {
+			if placement.isRejectionOf(rejection) {
+				rejected[placement.Index] = true
+				v.warnings = append(v.warnings, placement.describeSkipped(part.schema.Name, part.schema.PackageName))
+			}
+		}
+		if len(rejected) == 0 {
+			continue
+		}
+		dropped = true
+		kept := newArray()
+		for position, operation := range part.parsed.viewConfigDiff.items {
+			if !rejected[position] {
+				kept.items = append(kept.items, operation.clone())
+			}
+		}
+		parts[index].parsed.viewConfigDiff = kept
+	}
+	v.parts = parts
+	return dropped
+}
+
+// baseConfigs are the merged view-model and model configs a replace of the page's own body layers over. A page
+// whose own layer does not exist yet is replaced on top of everything.
+func (v *pageView) baseConfigs() (viewModelConfig, modelConfig *jnode, err error) {
+	parts := v.parts
+	if v.editable != nil {
+		parts = slices.DeleteFunc(slices.Clone(parts), func(part pageBundlePart) bool { return strings.EqualFold(part.schema.UID, v.editable.UID) })
+	}
+	defer pageRecoverError(&err)
+	_, viewModelConfig, modelConfig = buildPageConfigs(pageMergeOrder(parts))
+	return viewModelConfig, modelConfig, nil
+}
+
+// GetPage answers get-page for a page schema.
+func (c *Client) GetPage(ctx context.Context, input PageGetRequest) PageGetResult {
+	view, err := c.readPageView(ctx, input.SchemaName)
 	if err != nil {
 		return PageGetResult{Error: err.Error()}
 	}
-	rawBody := emptyPageBody(schemaName, current.SchemaType)
+	current, editable := view.hierarchy[0], view.editable
+	rawBody := emptyPageBody(input.SchemaName, current.SchemaType)
 	if editable != nil && editable.Body != nil {
 		rawBody = *editable.Body
 	}
 	fullPage := &PageMetadata{
 		SchemaName: current.Name, SchemaUID: current.UID, PackageName: current.PackageName,
 		CurrentLeafPackageName: current.PackageName, PackageUID: current.PackageUID,
-		ParentSchemaName: rowText(metadata, "ParentSchemaName"), OwnBodySummary: summary,
-		DesignPackageUID: designPackageUID, DesignPackageName: designPackageName,
-		WillCreateReplacingInDesignPackage: willCreate, RootSchemaUID: rootSchemaUID,
-		SchemaType: pageSchemaTypeLabel(current.SchemaType), SchemaTypeValue: current.SchemaType,
+		ParentSchemaName: rowText(view.metadata, "ParentSchemaName"), OwnBodySummary: view.summary,
+		DesignPackageUID: view.designPackageUID, DesignPackageName: c.pagePackageName(ctx, view.designPackageUID),
+		WillCreateReplacingInDesignPackage: editable == nil && strings.TrimSpace(view.designPackageUID) != "" &&
+			!strings.EqualFold(view.designPackageUID, current.PackageUID),
+		RootSchemaUID: view.rootSchemaUID,
+		SchemaType:    pageSchemaTypeLabel(current.SchemaType), SchemaTypeValue: current.SchemaType,
 	}
 	page := fullPage
 	if input.IncludeOperations != nil && !*input.IncludeOperations {
-		compact := *summary
-		compact.ViewConfigDiffOpCounts = operationCounts(summary.ViewConfigDiffOps)
+		compact := *view.summary
+		compact.ViewConfigDiffOpCounts = operationCounts(view.summary.ViewConfigDiffOps)
 		compact.ViewConfigDiffOps = nil
 		copied := *fullPage
 		copied.OwnBodySummary = &compact
 		page = &copied
 	}
-	return PageGetResult{Success: true, Page: page, Editable: c.editableSchemaInfo(ctx, editable),
-		bundle: bundle, rawBody: rawBody, fullPage: fullPage}
+	return PageGetResult{Success: true, Page: page, Editable: c.editableSchemaInfo(ctx, editable), Warnings: view.warnings,
+		bundle: view.bundle, rawBody: rawBody, fullPage: fullPage}
 }
 
 // safePageBundle builds the merged bundle and turns a merge fault into clio's error text.
-func safePageBundle(parts []pageBundlePart, schemaName string) (bundle *jnode, err error) {
+func safePageBundle(parts []pageBundlePart, schemaName string) (*jnode, error) {
+	bundle, _, err := mergePageBundle(parts, schemaName)
+	return bundle, err
+}
+
+// mergePageBundle is safePageBundle that also returns the differ's own text when it refused an operation.
+func mergePageBundle(parts []pageBundlePart, schemaName string) (bundle *jnode, rejection string, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			fault, ok := recovered.(applierFault)
@@ -241,13 +322,14 @@ func safePageBundle(parts []pageBundlePart, schemaName string) (bundle *jnode, e
 				panic(recovered)
 			}
 			if fault.diff {
+				rejection = fault.message
 				err = fmt.Errorf("Failed to resolve page bundle for '%s': the schema chain contains an operation the platform itself would reject (%s).", schemaName, fault.message)
 				return
 			}
 			err = errors.New(fault.message)
 		}
 	}()
-	return buildPageBundle(parts), nil
+	return buildPageBundle(parts), "", nil
 }
 
 // emptyPageBody is the body clio writes to body.js when the design package has no layer of this page yet.
@@ -297,6 +379,20 @@ func (c *Client) pageDesignPackageUID(ctx context.Context, schemaUID string) str
 	return rowText(map[string]json.RawMessage{"uId": decoded.UID}, "uId")
 }
 
+// pageHierarchyFailure is the detail of a refused hierarchy read: the first of the three members the answer has.
+func pageHierarchyFailure(response json.RawMessage) string {
+	node, err := parseJNode(response)
+	if err != nil {
+		return ""
+	}
+	for _, key := range []string{"errorInfo", "message", "error"} {
+		if value := node.get(key); value != nil {
+			return pageWriteJTokenText(value)
+		}
+	}
+	return ""
+}
+
 func (c *Client) pageLayers(ctx context.Context, schemaUID, packageUID string) ([]pageLayer, error) {
 	body, _ := json.Marshal(map[string]any{"schemaUId": schemaUID, "packageUId": packageUID, "useFullHierarchy": true, "userLevelSchema": false})
 	response, err := c.postCreatioServiceJSON(ctx, "ServiceModel/ClientUnitSchemaDesignerService.svc/GetParentSchemas", body, 120*time.Second, pageHierarchyResponseBytes)
@@ -304,23 +400,15 @@ func (c *Client) pageLayers(ctx context.Context, schemaUID, packageUID string) (
 		return nil, err
 	}
 	var decoded struct {
-		Success   *bool             `json:"success"`
-		ErrorInfo json.RawMessage   `json:"errorInfo"`
-		Message   json.RawMessage   `json:"message"`
-		Values    []json.RawMessage `json:"values"`
+		Success *bool             `json:"success"`
+		Values  []json.RawMessage `json:"values"`
 	}
 	if err := json.Unmarshal(response, &decoded); err != nil {
 		return nil, fmt.Errorf("page schema hierarchy response is not JSON: %w", err)
 	}
 	if decoded.Success == nil || !*decoded.Success {
-		detail := ""
-		for _, raw := range []json.RawMessage{decoded.ErrorInfo, decoded.Message} {
-			if len(raw) > 0 && string(raw) != "null" {
-				detail = rowText(map[string]json.RawMessage{"v": raw}, "v")
-				break
-			}
-		}
-		if detail == "" {
+		detail := pageHierarchyFailure(response)
+		if strings.TrimSpace(detail) == "" {
 			return nil, errors.New("Failed to load page schema hierarchy")
 		}
 		return nil, fmt.Errorf("Failed to load page schema hierarchy: %s", detail)
@@ -459,7 +547,10 @@ func ownBodySummary(schema pageLayer) (*PageOwnBodyStats, error) {
 		return nil, err
 	}
 	count, requests := handlerInfo(strings.TrimSpace(parsed.handlers))
-	ops := pageViewConfigOps(parsed)
+	ops, err := pageViewConfigOps(parsed)
+	if err != nil {
+		return nil, err
+	}
 	return &PageOwnBodyStats{
 		BodyLength:                    len(utf16.Encode([]rune(body))),
 		ViewConfigDiffOperations:      countItems(parsed.viewConfigDiff),
@@ -471,11 +562,13 @@ func ownBodySummary(schema pageLayer) (*PageOwnBodyStats, error) {
 	}, nil
 }
 
-// pageViewConfigOps is clio's PageGetCommand.ExtractViewConfigOps: one entry per viewConfigDiff object.
-func pageViewConfigOps(parsed parsedPageBody) []PageOperation {
-	ops := []PageOperation{}
+// pageViewConfigOps is clio's PageGetCommand.ExtractViewConfigOps: one entry per viewConfigDiff object. values
+// that are not an object end the listing with Newtonsoft's indexer error.
+func pageViewConfigOps(parsed parsedPageBody) (ops []PageOperation, err error) {
+	defer pageRecoverError(&err)
+	ops = []PageOperation{}
 	if !parsed.viewConfigDiff.isArray() {
-		return ops
+		return ops, nil
 	}
 	for _, item := range parsed.viewConfigDiff.items {
 		if !item.isObject() {
@@ -483,12 +576,13 @@ func pageViewConfigOps(parsed parsedPageBody) []PageOperation {
 		}
 		operation := PageOperation{Operation: item.get("operation").tokenString(), Name: item.get("name").tokenString(),
 			ParentName: item.get("parentName").tokenString()}
-		if values := item.get("values"); values.isObject() {
-			operation.Type = values.get("type").tokenString()
+		if values := item.get("values"); values != nil {
+			key := "type"
+			operation.Type = indexByName(values, &key).tokenString()
 		}
 		ops = append(ops, operation)
 	}
-	return ops
+	return ops, nil
 }
 
 func countItems(n *jnode) int {

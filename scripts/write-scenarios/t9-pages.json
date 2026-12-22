@@ -146,10 +146,9 @@
           "$.newchecksum",
           "$.newmodifiedon",
           "$.bodylength",
-          "$.warnings",
           "$.digest.checksum"
         ],
-        "why": "Body lengths differ by the side name inside the body. Go adds a warning naming clio's page checks it does not run (PageWriteValidationGapWarning). Checksums differ per page. The digest's checksum is the post-save checksum, which differs per page."
+        "why": "Body lengths differ by the side name inside the body. Checksums differ per page. The digest's checksum is the post-save checksum, which differs per page."
       },
       {
         "kind": "read-back",
@@ -204,10 +203,9 @@
           "$.newchecksum",
           "$.newmodifiedon",
           "$.bodylength",
-          "$.warnings",
           "$.digest.checksum"
         ],
-        "why": "Body lengths differ by the side name inside the body. Go adds a warning naming clio's page checks it does not run (PageWriteValidationGapWarning). Checksums differ per page. The digest's checksum is the post-save checksum, which differs per page."
+        "why": "Body lengths differ by the side name inside the body. Checksums differ per page. The digest's checksum is the post-save checksum, which differs per page."
       },
       {
         "kind": "read-back",
@@ -265,12 +263,11 @@
           "output-directory": "/private/tmp/claude-502/t9-pages"
         },
         "known-differences": [
-          "$.pages[0].validation.warnings",
           "$.pages[0].bodylength",
           "$.pages[0].page.ownbodysummary.bodylength",
           "$.pages[0].digest.checksum"
         ],
-        "why": "Body lengths differ by the side name inside the body. Go adds a warning naming clio's page checks it does not run (PageWriteValidationGapWarning). The digest's checksum is the post-save checksum, which differs per page."
+        "why": "Body lengths differ by the side name inside the body. The digest's checksum is the post-save checksum, which differs per page."
       },
       {
         "kind": "read-back",
@@ -298,11 +295,7 @@
           "dry-run": true,
           "body": "/**SCHEMA_VIEW_CONFIG_DIFF*/[\n {\n  \"operation\": \"insert\",\n  \"name\": \"ParityLabel2\",\n  \"values\": {\n   \"type\": \"crt.Label\",\n   \"caption\": \"#ResourceString(UsrParityTitleTwo)#\",\n   \"labelType\": \"body\",\n   \"visible\": true\n  },\n  \"parentName\": \"MainContainer\",\n  \"propertyName\": \"items\",\n  \"index\": 1\n }\n]/**SCHEMA_VIEW_CONFIG_DIFF*/",
           "output-directory": "/private/tmp/claude-502/t9-pages"
-        },
-        "known-differences": [
-          "$.warnings"
-        ],
-        "why": "Body lengths differ by the side name inside the body. Go adds a warning naming clio's page checks it does not run (PageWriteValidationGapWarning)."
+        }
       },
       {
         "kind": "write",

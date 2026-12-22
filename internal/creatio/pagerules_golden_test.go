@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -85,11 +87,14 @@ func pageRuleAnswer(t *testing.T, run func() any) any {
 	return pageRuleRecorded(t, data)
 }
 
+// pageRuleNewUID is the random uId of a string a rule adds.
+var pageRuleNewUID = regexp.MustCompile(`\\"uId\\": \\"[0-9a-f-]{36}\\"`)
+
 // pageRuleRecorded decodes an answer; "found nothing" becomes nil whatever its type is.
 func pageRuleRecorded(t *testing.T, data []byte) any {
 	t.Helper()
 	var value any
-	if err := json.Unmarshal(data, &value); err != nil {
+	if err := json.Unmarshal(pageRuleNewUID.ReplaceAll(data, nil), &value); err != nil {
 		t.Fatal(err)
 	}
 	return pageRuleSilent(value)
@@ -223,13 +228,10 @@ func TestPageRulesMatchClioOnRecordedCalls(t *testing.T) {
 	pageRuleMissing(t, missing)
 }
 
+// pageRuleMissing fails when clio's answers hold a rule nothing here compares.
 func pageRuleMissing(t *testing.T, missing map[string]bool) {
-	names := make([]string, 0, len(missing))
-	for name := range missing {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	if len(names) > 0 {
-		t.Logf("recorded rules without a Go port: %s", strings.Join(names, ", "))
+	t.Helper()
+	if len(missing) > 0 {
+		t.Errorf("recorded rules without a Go port: %s", strings.Join(slices.Sorted(maps.Keys(missing)), ", "))
 	}
 }

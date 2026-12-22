@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -27,8 +28,16 @@ const (
 		"A push-workspace from stale metadata/resource XML can revert these changes. Preserve local edits, " +
 		"capture the affected package with restore-workspace (pull-workspace), and review its schema metadata " +
 		"and culture resource XML before pushing. For linked FSM workspaces, follow the workspace's capture instructions."
-	pageWriteRecognizedSections = "SCHEMA_VIEW_CONFIG_DIFF, SCHEMA_VIEW_MODEL_CONFIG_DIFF, SCHEMA_MODEL_CONFIG_DIFF, SCHEMA_HANDLERS, " +
-		"SCHEMA_CONVERTERS, SCHEMA_VALIDATORS, SCHEMA_VIEW_MODEL_CONFIG, SCHEMA_MODEL_CONFIG"
+	pageMobileFailurePrefix = "Mobile page validation failed: "
+	pageSlotFailurePrefix   = "Body places an element without a slot: "
+	// The slots are checked on the body that would be written, so an append can meet an operation already stored.
+	pageSlotAppendHint = " In append mode the index counts the stored body merged with your fragment: an operation already " +
+		"stored on the page is fixed by appending the same operation with its propertyName, or by saving " +
+		"the corrected get-page body in replace mode."
+	pageConfigMergeAppendHint = "In append mode the page's stored viewModelConfigDiff/modelConfigDiff operations are kept and the new ones " +
+		"are added after them, so if this merge is already in the stored body, save the page with mode replace to " +
+		"fix or remove it."
+	pageCaptionFailurePrefix = "Body contains inserted widget captions bound to unregistered localizable strings: "
 )
 
 // PageUpdateRequest is clio's PageUpdateOptions.
@@ -63,6 +72,8 @@ type PageUpdateRequest struct {
 	saveOutcomeUnknown bool
 	// NotifyDesignerPresence asks for the Designer Presence event after a real save; only update-page sends it.
 	NotifyDesignerPresence bool
+	// stored caches the resource keys of the target schema for the whole tool call.
+	stored *pageStoredKeys
 }
 
 // ConditionalBaselineApplied reports that a selector-targeted save landed on the schema its baseline
@@ -125,6 +136,8 @@ type pageWriteContext struct {
 	mobile            bool
 	knownType         bool
 	hierarchy         []pageLayer
+	// inherited are the schemas the written body layers over, nearest first, once something has read them.
+	inherited []pageLayer
 }
 
 func pageUpdateFailure(text string) PageUpdateResponse { return PageUpdateResponse{Error: text} }
@@ -174,8 +187,8 @@ func (c *Client) updatePageCore(ctx context.Context, request *PageUpdateRequest)
 	if strings.TrimSpace(request.Body) == "" {
 		return pageUpdateFailure("body is required and must not be empty. Reuse the get-page body (CLI: raw.body; MCP: the contents of the file at files.bodyFile) instead of bundle or viewConfig fragments.")
 	}
-	resources, ok := pageWriteParseResources(request.Resources)
-	if !ok {
+	resources, problem := pageRuleParseResources(request.Resources)
+	if problem != "" {
 		return pageUpdateFailure(pageWriteInvalidResources)
 	}
 	optionalProperties, problem := pageWriteParseOptionalProperties(request.OptionalProperties)
@@ -189,11 +202,14 @@ func (c *Client) updatePageCore(ctx context.Context, request *PageUpdateRequest)
 	if failure := c.pageWriteCheckExternal(ctx, request, context_); failure != nil {
 		return *failure
 	}
-	if failure := pageWriteValidateInput(request, context_.mobile); failure != nil {
+	stored := func() []string {
+		return request.stored.read(request.keyTarget(), func() ([]string, error) { return c.pageStoredKeysOf(ctx, context_) })
+	}
+	if failure := pageWriteValidateInput(request, context_.mobile, resources, stored); failure != nil {
 		return *failure
 	}
 	if request.DryRun {
-		return c.pageWriteDryRun(ctx, request, context_, resources, optionalProperties)
+		return c.pageWriteDryRun(ctx, request, context_, resources, optionalProperties, stored)
 	}
 	return c.pageWriteSave(ctx, request, context_, resources, optionalProperties)
 }
@@ -213,59 +229,60 @@ func pageWriteIsAppend(request *PageUpdateRequest) bool {
 	return strings.EqualFold(request.Mode, "append")
 }
 
-// pageWriteValidateInput is PageUpdateCommand.ValidateInput: the structural floor that runs even with
-// validate=false. clio's content rules on this layer (handler structure, field label resources, validator
-// placement, mobile content) are not ported; the tools name them in a warning.
-func pageWriteValidateInput(request *PageUpdateRequest, mobile bool) *PageUpdateResponse {
+// pageWriteContentFailure marks a failure of a rule that validate=false skips; the tool adds the hint.
+func pageWriteContentFailure(prefix string, problems []string) *PageUpdateResponse {
+	failure := pageUpdateFailure(prefix + strings.Join(problems, "; "))
+	failure.ContentValidationFailure = true
+	return &failure
+}
+
+// pageWriteValidateInput is PageUpdateCommand.ValidateInput: a structural floor that runs even with
+// validate=false, because a body without markers would save and never be readable again, then the content rules
+// the command checks itself.
+func pageWriteValidateInput(request *PageUpdateRequest, mobile bool, resources *pageWriteResources, stored func() []string) *PageUpdateResponse {
+	refuse := func(prefix string, verdict pageRuleResult) *PageUpdateResponse {
+		failure := pageUpdateFailure(prefix + strings.Join(verdict.Errors, "; "))
+		return &failure
+	}
 	if mobile {
-		if problem := pageWriteMobileStructure(request.Body); problem != "" {
-			failure := pageUpdateFailure("Mobile page validation failed: " + problem)
-			return &failure
+		if structure := pageRuleMobileBodyStructure(request.Body); !structure.valid() {
+			return refuse(pageMobileFailurePrefix, structure)
+		}
+		if !request.Validate {
+			return nil
+		}
+		if content := pageRuleMobileBody(request.Body); !content.valid() {
+			return pageWriteContentFailure(pageMobileFailurePrefix, content.Errors)
 		}
 		return nil
 	}
 	if pageWriteIsAppend(request) {
-		if !pageWriteRecognizableFragment(request.Body) {
-			failure := pageUpdateFailure("Append body carries no recognizable page section: an append body is a FRAGMENT of a page body, " +
-				"not a bare list of operations, so it must carry at least one section marker pair - for example " +
-				"/**SCHEMA_VIEW_CONFIG_DIFF*/[ ... ]/**SCHEMA_VIEW_CONFIG_DIFF*/. Without one, every section reads as empty and the merge " +
-				"would silently discard everything you sent. Recognized sections: " + pageWriteRecognizedSections)
-			return &failure
+		if fragment := pageRuleAppendFragmentIsRecognizable(request.Body); !fragment.valid() {
+			return refuse("Append body carries no recognizable page section: ", fragment)
 		}
-	} else if missing := pageValidateMarkerIntegrity(request.Body); len(missing) > 0 {
-		failure := pageUpdateFailure("Body is missing required marker pairs: " + strings.Join(missing, "; "))
-		return &failure
+	} else if markers := pageRuleMarkerIntegrity(request.Body); !markers.valid() {
+		return refuse("Body is missing required marker pairs: ", markers)
 	}
-	if problem := pageValidateBracketSyntax(request.Body); problem != "" {
-		failure := pageUpdateFailure("Body contains invalid JavaScript syntax: " + problem)
-		return &failure
+	if syntax := pageRuleJsSyntax(request.Body); !syntax.valid() {
+		return refuse("Body contains invalid JavaScript syntax: ", syntax)
+	}
+	if !request.Validate {
+		return nil
+	}
+	if handlers := pageRuleHandlerStructure(request.Body); !handlers.valid() {
+		return pageWriteContentFailure("Body contains invalid handlers: ", handlers.Errors)
+	}
+	standard, inserted := pageRuleFieldLabelResources(request.Body, resources, stored)
+	if !standard.valid() {
+		return pageWriteContentFailure("Body contains invalid form field bindings: ", standard.Errors)
+	}
+	if !inserted.valid() {
+		return pageWriteContentFailure("Body contains inserted field controls without required bindings or resources: ", inserted.Errors)
+	}
+	if placement := pageRuleValidatorBindingPlacement(request.Body); !placement.valid() {
+		return pageWriteContentFailure("Body contains invalid validator bindings: ", placement.Errors)
 	}
 	return nil
-}
-
-func pageWriteRecognizableFragment(body string) bool {
-	for _, marker := range strings.Split(pageWriteRecognizedSections, ", ") {
-		if pageWriteSectionPattern(marker).MatchString(body) {
-			return true
-		}
-	}
-	return false
-}
-
-// pageWriteMobileStructure is SchemaValidationService.ValidateMobileBodyStructure.
-func pageWriteMobileStructure(body string) string {
-	if strings.TrimSpace(body) == "" {
-		return "Mobile page body is null or empty."
-	}
-	var probe any
-	decoder := json.NewDecoder(strings.NewReader(body))
-	if err := decoder.Decode(&probe); err != nil {
-		return "Mobile page body is not valid JSON: " + err.Error()
-	}
-	if _, isObject := probe.(map[string]any); !isObject {
-		return "Mobile page body must be a JSON object."
-	}
-	return ""
 }
 
 // pageWriteResolveContext is TryResolveContext / TryResolveEditableSchemaContext.
@@ -334,7 +351,7 @@ func (c *Client) pageWriteResolveContext(ctx context.Context, request *PageUpdat
 			editableUID = existing
 		}
 	}
-	if createReplacing && mobile && head.Body == nil {
+	if createReplacing && mobile && (head.Body == nil || strings.TrimSpace(*head.Body) == "") {
 		return fail(fmt.Sprintf("Refusing to write mobile page '%s': this would create a REPLACING schema in design package '%s' and leave the "+
 			"empty base schema '%s' in package '%s' unrendered — the Creatio Mobile app loads that empty base and crashes. Pass "+
 			"target-schema-uid=%s to write the body into the base schema, or create the page directly in the design package.",
@@ -581,10 +598,15 @@ type pageWritePrepared struct {
 	body       string
 	projection *PageAppendProjection
 	registered []string
+	// downgrades and inert are advisories about the body; merges its config merges against the parent schemas.
+	downgrades, inert []string
+	merges            pageRuleResult
+	// caption is the failure that blocks a save and only warns on a dry run.
+	caption string
 }
 
-// pageWritePrepare is TryPrepareWrite: load the schema to save, resolve the body, check its parents and
-// merge the localizable strings.
+// pageWritePrepare is TryPrepareWrite: load the schema to save, resolve the body, check it as it would be
+// written and merge the localizable strings. A dry run and a save differ only in what they do with the result.
 func (c *Client) pageWritePrepare(ctx context.Context, request *PageUpdateRequest, context_ *pageWriteContext,
 	resources *pageWriteResources, optionalProperties *jnode) (*pageWritePrepared, *PageUpdateResponse) {
 	template, problem := c.pageWriteGetSchema(ctx, context_.templateSchemaUID)
@@ -624,21 +646,82 @@ func (c *Client) pageWritePrepare(ctx context.Context, request *PageUpdateReques
 			}
 			body, projection = merged, mergedProjection
 		}
+		if request.Validate && !pageWriteIsMobileBody(body) {
+			if references := pageRuleCustomValidatorReferences(body); !references.valid() {
+				return nil, pageWriteContentFailure("Body contains unresolved custom validator references: ", references.Errors)
+			}
+		}
 	}
-	if failure := c.pageWriteValidateParents(ctx, body, context_); failure != nil {
+	if failure := c.pageWriteCheckPlacement(ctx, request, body, context_); failure != nil {
 		return nil, failure
 	}
+	prepared := &pageWritePrepared{schema: schema, body: body, projection: projection,
+		downgrades: pageRuleInsertDowngrades(pageWriteTokenText(schema.get("body")), body), inert: pageRuleInertOperations(body),
+		merges: c.pageWriteConfigMerges(ctx, body, context_)}
 	schema.set("body", newString(body))
 	if optionalProperties != nil {
 		pageWriteMergeOptionalProperties(schema, optionalProperties)
 	}
-	cleaned, registered := pageWriteCleanAndMerge(schema.get("localizableStrings"), resources, pageWriteOrderedBodyKeys(body),
-		pageWriteViewModelPaths(body, context_.mobile))
-	schema.set("localizableStrings", cleaned)
-	if len(registered) == 0 {
-		registered = nil
+	readBound := pageRuleViewModelPaths
+	if context_.mobile {
+		readBound = pageRuleMobileViewModelPaths
 	}
-	return &pageWritePrepared{schema: schema, body: body, projection: projection, registered: registered}, nil
+	cleaned, registered := pageWriteCleanAndMerge(schema.get("localizableStrings"), resources, pageWriteOrderedBodyKeys(body),
+		&readBound(body).pageRuleSet)
+	schema.set("localizableStrings", cleaned)
+	if len(registered) > 0 {
+		prepared.registered = registered
+	}
+	if request.Validate && !context_.mobile {
+		captions := pageRuleInsertedWidgetCaptionsRegistered(body, context_.resolvableKeys(schema.get("localizableStrings")), pageRuleViewModelPaths(body).keys)
+		if !captions.valid() {
+			prepared.caption = pageCaptionFailurePrefix + strings.Join(captions.Errors, "; ")
+		}
+	}
+	return prepared, nil
+}
+
+// pageWriteCheckPlacement checks where the body places its elements: a slot for every placement (mobile bodies
+// too), then the parents of a web body.
+func (c *Client) pageWriteCheckPlacement(ctx context.Context, request *PageUpdateRequest, body string, context_ *pageWriteContext) *PageUpdateResponse {
+	if slots := pageRulePlacementSlots(body); !slots.valid() {
+		text := pageSlotFailurePrefix + strings.Join(slots.Errors, "; ")
+		if pageWriteIsAppend(request) {
+			text += pageSlotAppendHint
+		}
+		failure := pageUpdateFailure(text)
+		return &failure
+	}
+	c.pageWriteValidateParents(ctx, body, context_)
+	return nil
+}
+
+// pageWriteConfigMerges is DetectUnresolvedConfigMerges. A check that could not run must not fail the save, and
+// must not look like a clean result either.
+func (c *Client) pageWriteConfigMerges(ctx context.Context, body string, context_ *pageWriteContext) (report pageRuleResult) {
+	if context_.mobile || pageWriteIsMobileBody(body) {
+		return report
+	}
+	var err error
+	func() {
+		defer pageRecoverError(&err)
+		report, err = pageRuleUnresolvedMerges(body, func() (bodies []string, err error) {
+			defer pageRecoverError(&err)
+			for _, layer := range c.pageWriteInherited(ctx, context_) {
+				bodies = append(bodies, pageCheckOr(layer.Body))
+			}
+			return bodies, nil
+		})
+	}()
+	if err != nil {
+		reason := "Exception"
+		if text := DataWriteUntrusted(err.Error()); text != nil {
+			reason = *text
+		}
+		return pageRuleResult{Warnings: []string{"Could not check whether the viewModelConfigDiff/modelConfigDiff merges resolve against the parent schemas, " +
+			"so a merge whose path does not exist would not be reported: " + reason}}
+	}
+	return report
 }
 
 // pageWriteReplacingSchema is BuildNewReplacingSchemaDto: the parent's schema cloned into a new replacing
@@ -724,29 +807,35 @@ func pageWriteMergeOptionalProperties(schema, incoming *jnode) {
 }
 
 // pageWriteValidateParents is TryValidateParents: an insert, move or set naming a parent is applied over the
-// view inherited from the parent schemas, and an unresolved parent fails the write.
-func (c *Client) pageWriteValidateParents(ctx context.Context, body string, context_ *pageWriteContext) *PageUpdateResponse {
+// view inherited from the parent schemas; an unresolved parent is the differ's fault, which ends the write.
+func (c *Client) pageWriteValidateParents(ctx context.Context, body string, context_ *pageWriteContext) {
 	if context_.mobile {
-		return nil
+		return
 	}
-	candidate, err := pageWriteReadDiff(body)
-	if err != nil {
-		panic(err)
+	candidate := pageRuleReadDiff(body)
+	places := slices.ContainsFunc(candidate.items, func(item *jnode) bool {
+		return item.isObject() && slices.Contains([]string{"insert", "move", "set"}, pageCheckOr(pageCheckField(item, "operation"))) &&
+			(!pageCheckEmptyText(pageCheckField(item, "parentName")) || !pageCheckEmptyText(pageCheckField(item, "nameTo")))
+	})
+	if !places {
+		return
 	}
-	needs := false
-	for _, item := range candidate.items {
-		if !item.isObject() {
+	applier := newJSONDiffApplier()
+	view := newArray()
+	for _, part := range slices.Backward(c.pageWriteInherited(ctx, context_)) {
+		if part.Body == nil || strings.TrimSpace(*part.Body) == "" {
 			continue
 		}
-		operation := pageWriteTokenText(item.get("operation"))
-		if (operation == "insert" || operation == "move" || operation == "set") &&
-			(pageWriteTokenText(item.get("parentName")) != "" || pageWriteTokenText(item.get("nameTo")) != "") {
-			needs = true
-			break
-		}
+		view = applier.apply(view, pageRuleReadDiff(*part.Body), &applierOptions{applyMoveIfIndirectParentMoved: part.SchemaVersion >= 1})
 	}
-	if !needs {
-		return nil
+	applier.apply(view, candidate, &applierOptions{rejectUnresolvedParents: true})
+}
+
+// pageWriteInherited is GetInheritedHierarchy: the schemas the written body layers over, nearest first. It is
+// read once per write; the parent check and the merge check both need it. A failed read panics.
+func (c *Client) pageWriteInherited(ctx context.Context, context_ *pageWriteContext) []pageLayer {
+	if context_.inherited != nil {
+		return context_.inherited
 	}
 	uid := context_.editableUID
 	if context_.createReplacing {
@@ -754,61 +843,47 @@ func (c *Client) pageWriteValidateParents(ctx context.Context, body string, cont
 	}
 	hierarchy := context_.hierarchy
 	if hierarchy == nil {
-		packageUID := context_.designPackageUID
+		packageUID, err := context_.designPackageUID, error(nil)
 		if packageUID == "" {
-			resolved, err := c.pageWriteDesignPackage(ctx, uid)
-			if err != nil {
-				panic(err)
-			}
-			packageUID = resolved
+			packageUID, err = c.pageWriteDesignPackage(ctx, uid)
 		}
-		layers, err := c.pageLayers(ctx, uid, packageUID)
+		if err == nil {
+			hierarchy, err = c.pageLayers(ctx, uid, packageUID)
+		}
 		if err != nil {
 			panic(err)
 		}
-		hierarchy = layers
 	}
 	if len(hierarchy) == 0 {
-		panic(errors.New("Cannot validate parentName: page hierarchy is unavailable."))
+		panic(errors.New("Cannot read the page's parent schemas: page hierarchy is unavailable."))
 	}
 	inherited := hierarchy
 	if !context_.createReplacing {
-		own := -1
-		for index := range hierarchy {
-			if pageWriteSchemaUIDsMatch(hierarchy[index].UID, uid) {
-				own = index
-				break
-			}
-		}
+		own := pageLayerIndex(hierarchy, uid)
 		if own < 0 {
-			panic(errors.New("Cannot validate parentName: target schema is missing from the hierarchy."))
+			panic(errors.New("Cannot read the page's parent schemas: target schema is missing from the hierarchy."))
 		}
 		inherited = hierarchy[own+1:]
 	}
-	applier := newJSONDiffApplier(false)
-	view := newArray()
-	for index := len(inherited) - 1; index >= 0; index-- {
-		part := inherited[index]
-		if part.Body == nil || strings.TrimSpace(*part.Body) == "" {
-			continue
-		}
-		diff, err := pageWriteReadDiff(*part.Body)
-		if err != nil {
-			panic(err)
-		}
-		view = applier.apply(view, diff, &applierOptions{applyMoveIfIndirectParentMoved: part.SchemaVersion >= 1})
-	}
-	applier.apply(view, candidate, &applierOptions{rejectUnresolvedParents: true})
-	return nil
+	context_.inherited = append([]pageLayer{}, inherited...)
+	return context_.inherited
 }
 
+// pageWriteDryRun is TryCompleteDryRun. What would block the save is a warning here: a dry run says what would
+// happen.
 func (c *Client) pageWriteDryRun(ctx context.Context, request *PageUpdateRequest, context_ *pageWriteContext,
-	resources *pageWriteResources, optionalProperties *jnode) PageUpdateResponse {
+	resources *pageWriteResources, optionalProperties *jnode, stored func() []string) PageUpdateResponse {
 	if !pageWriteIsAppend(request) {
-		if failure := c.pageWriteValidateParents(ctx, request.Body, context_); failure != nil {
+		if failure := c.pageWriteCheckPlacement(ctx, request, request.Body, context_); failure != nil {
 			return *failure
 		}
-		return pageWriteSuccess(request, true, nil)
+		response := pageWriteSuccess(request, true, nil)
+		if request.Validate && !context_.mobile {
+			response.Warnings = pageRuleInsertedWidgetCaptionResources(request.Body, resources, stored).Errors
+		}
+		merges := c.pageWriteConfigMerges(ctx, request.Body, context_)
+		response.Warnings = pageJoinWarnings(response.Warnings, pageRuleInertOperations(request.Body), merges.Errors, merges.Warnings)
+		return response
 	}
 	prepared, failure := c.pageWritePrepare(ctx, request, context_, resources, optionalProperties)
 	if failure != nil {
@@ -816,9 +891,20 @@ func (c *Client) pageWriteDryRun(ctx context.Context, request *PageUpdateRequest
 	}
 	response := pageWriteSuccess(request, true, nil)
 	response.AppendProjection = prepared.projection
-	response.Warnings = pageWriteProjectedLoss(prepared.projection)
+	var caption, hint []string
+	if prepared.caption != "" {
+		caption = []string{prepared.caption}
+	}
+	if len(prepared.merges.Errors) > 0 {
+		hint = []string{pageConfigMergeAppendHint}
+	}
+	response.Warnings = pageJoinWarnings(caption, pageWriteProjectedLoss(prepared.projection), prepared.downgrades, prepared.inert,
+		prepared.merges.Errors, prepared.merges.Warnings, hint)
 	return response
 }
+
+// pageJoinWarnings is CombineWarnings: nil when there are none.
+func pageJoinWarnings(groups ...[]string) []string { return slices.Concat(groups...) }
 
 func (c *Client) pageWriteSave(ctx context.Context, request *PageUpdateRequest, context_ *pageWriteContext,
 	resources *pageWriteResources, optionalProperties *jnode) PageUpdateResponse {
@@ -826,18 +912,27 @@ func (c *Client) pageWriteSave(ctx context.Context, request *PageUpdateRequest, 
 	if failure != nil {
 		return *failure
 	}
+	if prepared.caption != "" {
+		return pageUpdateFailure(prepared.caption)
+	}
+	found := pageJoinWarnings(pageWriteProjectedLoss(prepared.projection), prepared.downgrades, prepared.inert, prepared.merges.Warnings)
+	if problems := prepared.merges.Errors; len(problems) > 0 {
+		if pageWriteIsAppend(request) {
+			problems = append(slices.Clone(problems), pageConfigMergeAppendHint)
+		}
+		response := pageUpdateFailure(strings.Join(problems, pageWriteNewLine))
+		response.Warnings = found
+		return response
+	}
 	if problem := c.pageWriteSaveSchema(ctx, request, prepared.schema); problem != "" {
 		return pageUpdateFailure(problem)
 	}
 	response := pageWriteSuccess(request, false, prepared.registered)
 	response.AppendProjection = prepared.projection
-	warnings := pageWriteProjectedLoss(prepared.projection)
 	if resources.count() > 0 || len(prepared.registered) > 0 {
-		warnings = append(warnings, pageWriteResourceCaptureWarning)
+		found = append(found, pageWriteResourceCaptureWarning)
 	}
-	if len(warnings) > 0 {
-		response.Warnings = warnings
-	}
+	response.Warnings = found
 	c.pageWritePostSaveChecksum(ctx, request, context_, &response)
 	if request.NotifyDesignerPresence {
 		if warning := c.notifyPageSaved(ctx, request.SchemaName); warning != "" {

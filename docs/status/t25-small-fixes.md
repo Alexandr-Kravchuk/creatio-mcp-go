@@ -98,7 +98,7 @@ localizable text, converter, handler, validator, schema-deps and context-await c
 chart-widget, run-process-button and placement-slot (insert/move `propertyName`) checks, data-source
 binding warnings, mobile bodies. Two consequences for the parent check: clio skips it when one of those
 checks fails, this server does not; and a numeric element `name` makes one of those clio checks raise
-("The requested operation requires an element of type 'String' …") before the parent check runs.
+("The requested operation requires an element of type 'String' …") before the parent check runs. *(Closed: [page validation](page-validation-status.md).)*
 
 ## 4. Weekly clio watch
 

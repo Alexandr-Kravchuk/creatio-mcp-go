@@ -98,8 +98,8 @@ Not ported, with reasons:
   component catalogs, run-process signature checks, inserted-widget caption gate,
   insert-downgrade and inert-operation warnings. The JavaScript syntax gate is the structural
   reader of `classicpagejs.go` (Acornima's line/column can differ). A validated save carries
-  `PageWriteValidationGapWarning` naming what was not checked; failures do not.
-- Designer Presence notification after update-page (best effort in clio; no answer change).
+  `PageWriteValidationGapWarning` naming what was not checked; failures do not. *(Closed: [page validation](page-validation-status.md).)*
+- Designer Presence notification after update-page (best effort in clio; no answer change). *(Closed: [page validation](page-validation-status.md).)*
 - merge-creatio-artifact semantic merge (clio's Creatio.ConflictResolver, ~9,500 lines): a shape
   clio merges is answered `not-implemented` here; `resolver-version` names this server.
 - caption-culture validity is checked by shape (.NET checks the ICU culture list); transport

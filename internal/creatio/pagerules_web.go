@@ -434,88 +434,36 @@ func pageRuleIsAssigned(rest []rune) bool {
 
 // --------------------------------------------------------------------------------------- process buttons
 
-const pageRuleRunProcessRequest = "crt.RunBusinessProcessRequest"
-
-// pageRuleRunProcessButton is what this rule needs of clio's RunProcessButtonConfig.
-type pageRuleRunProcessButton struct{ name, process, runType, recordParameter string }
-
 // pageRuleRunProcessButtonStructure checks the parameters a run-process button cannot do without. Leaving one
 // out raises no error at run time: the process just runs without its record.
 func pageRuleRunProcessButtonStructure(body string) (result pageRuleResult) {
-	for _, button := range pageRuleRunProcessButtons(body) {
-		label := "a crt.RunBusinessProcessRequest button"
-		if !pageRuleBlank(button.name) {
-			label = "run-process button '" + pageRuleSanitize(button.name) + "'"
+	for _, button := range pageRuleRunProcessConfigs(body) {
+		label, runType := "a crt.RunBusinessProcessRequest button", pageCheckOr(button.ProcessRunType)
+		if name := pageCheckOr(button.ButtonName); !pageRuleBlank(name) {
+			label = "run-process button '" + pageRuleSanitize(name) + "'"
 		}
-		if pageRuleBlank(button.process) {
+		if pageRuleBlank(pageCheckOr(button.ProcessName)) {
 			result.fail(label + " is missing the required 'processName' (the process schema code). " +
 				"Resolve it with get-process-signature and set params.processName.")
 		}
 		switch {
-		case pageRuleBlank(button.runType):
+		case pageRuleBlank(runType):
 			result.fail(label + " is missing the required 'processRunType' " +
 				"('RegardlessOfThePage', 'ForTheSelectedPage', or 'ForTheSelectedRecords'). " +
 				"Without it the process does not run against the intended record context.")
-		case button.runType == "ForTheSelectedPage":
-			if pageRuleBlank(button.recordParameter) {
+		case runType == "ForTheSelectedPage":
+			if button.RecordIdProcessParameterName == nil {
 				result.fail(label + " runs 'ForTheSelectedPage' but is missing the required " +
 					"'recordIdProcessParameterName' (the process parameter CODE that receives the current " +
 					"record). Resolve the process's input parameter with get-process-signature and set " +
 					"params.recordIdProcessParameterName, so the current record is passed into the process.")
 			}
-		case button.runType != "RegardlessOfThePage" && button.runType != "ForTheSelectedRecords":
-			result.fail(label + " has an unknown 'processRunType' '" + pageRuleSanitize(button.runType) + "'. " +
+		case runType != "RegardlessOfThePage" && runType != "ForTheSelectedRecords":
+			result.fail(label + " has an unknown 'processRunType' '" + pageRuleSanitize(runType) + "'. " +
 				"It must be exactly one of 'RegardlessOfThePage', 'ForTheSelectedPage', 'ForTheSelectedRecords' " +
 				"(case-sensitive — the platform matches the value exactly, so a mis-cased run type silently " +
 				"runs the process without the intended record context).")
 		}
 	}
 	return result
-}
-
-// pageRuleRunProcessButtons is RunProcessButtonConfigReader.Read without the parameter codes. It reads a
-// mobile body too, which is JSON as a whole.
-func pageRuleRunProcessButtons(body string) []pageRuleRunProcessButton {
-	if !strings.Contains(body, pageRuleRunProcessRequest) {
-		return nil
-	}
-	var viewConfig *jdocElement
-	if pageWriteIsMobileBody(body) {
-		if root, _ := jdocParse(body, jdocLenient); root.isObject() {
-			viewConfig, _ = root.property("viewConfigDiff")
-		}
-	} else {
-		viewConfig = pageRuleSectionJSON(body, pageRuleViewConfigDiff)
-	}
-	buttons := []pageRuleRunProcessButton{}
-	pageRuleWalkRunProcess(viewConfig, "", &buttons)
-	return buttons
-}
-
-func pageRuleWalkRunProcess(element *jdocElement, owner string, buttons *[]pageRuleRunProcessButton) {
-	switch element.kind() {
-	case jdocArray:
-		for _, item := range element.items {
-			pageRuleWalkRunProcess(item, owner, buttons)
-		}
-	case jdocObject:
-		if name, ok := pageRuleTyped(element, "name", jdocString); ok {
-			componentType, isTyped := pageRuleTyped(element, "type", jdocString)
-			if _, isOperation := element.property("values"); isOperation || isTyped && componentType.text == "crt.Button" {
-				owner = name.text
-			}
-		}
-		if request, ok := pageRuleTyped(element, "request", jdocString); ok && request.text == pageRuleRunProcessRequest {
-			button := pageRuleRunProcessButton{name: owner}
-			if params, ok := pageRuleTyped(element, "params", jdocObject); ok {
-				button.process, _ = pageRuleString(params, "processName")
-				button.runType, _ = pageRuleString(params, "processRunType")
-				button.recordParameter, _ = pageRuleString(params, "recordIdProcessParameterName")
-			}
-			*buttons = append(*buttons, button)
-		}
-		for _, member := range element.members {
-			pageRuleWalkRunProcess(member.value, owner, buttons)
-		}
-	}
 }

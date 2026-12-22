@@ -113,7 +113,7 @@ func TestSyncPagesReportsAnUncheckedSaveOnlyWhenItSaved(t *testing.T) {
 	request := PageSyncRequest{EnvironmentName: "dev", OutputDirectory: t.TempDir(), Validate: true,
 		Pages: []PageSyncPageInput{{SchemaName: "UsrP", Body: pageWriteTestPage("[]")}}}
 	warned := func() bool {
-		page := newFormsTestClient(t, server.URL).SyncPages(context.Background(), request, PageSyncPrepass(request)).Pages[0]
+		page := mustSyncBatch(t, PageWriteTarget{Client: newFormsTestClient(t, server.URL)}, request).Save(context.Background()).Pages[0]
 		if page.Success == refuse {
 			t.Fatalf("page %#v", page)
 		}

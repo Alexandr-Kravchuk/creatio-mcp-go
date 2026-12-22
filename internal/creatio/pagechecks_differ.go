@@ -3,8 +3,8 @@ package creatio
 // clio 8.1.0.142's JsonDiffApplier and JsonPathDiffApplier, which are ports of the Creatio client's
 // JsonApplierService and JsonPathApplierService: the page checks run a submitted diff through them to find out
 // what the runtime would reject or drop. The control flow follows the C# method by method, quirks included, so
-// that the two can be compared. jsondiff.go is the applier of get-page and update-page; it does not know the
-// merge failures, the unresolved-merge list and the messages the checks report.
+// that the two can be compared. The merged configs of get-page are built with it too. View configs are merged by
+// jsondiff.go, which does not know the merge failures, the unresolved-merge list and the messages the checks report.
 
 import (
 	"cmp"

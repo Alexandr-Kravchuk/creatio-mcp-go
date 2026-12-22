@@ -1,0 +1,59 @@
+# Page validation: update-page, sync-pages, validate-page (clio 8.1.0.142)
+
+Until now the three tools ran only the structural part of clio's page validation and said so in a warning. They now run
+all of it, in clio's order and with clio's texts, and the warning is gone. The save-conflict checks were brought to clio
+8.1.0.142 in the same change.
+
+## What runs
+
+| Check | Go | clio |
+|---|---|---|
+| JavaScript syntax, with the parser's line, column and message | `internal/jsparser`, `pagerules_syntax.go` | Acornima, `PageBodySyntaxValidator` |
+| AST lint; blocks a save with `validate=false` too | `pagerules_lint.go` | `PageBodyAstLinter` |
+| Markers, section content, bindings, captions and inline literals, handlers, converters, validators, deps, context | `pagerules_*.go` | `SchemaValidationService` |
+| Mobile bodies, applied to the page's base | `pagerules_mobile*.go`, `pagechecks_mobilediff.go` | `MobilePageValidation` and the mobile appliers |
+| Charts, run-process buttons and the process signature, placement slots, parent names, data sources, merges that change nothing | `pagechecks_*.go` | the classes named after each check |
+| Which rule runs when, per tool | `pagechain.go` | `PageUpdateTool`, `PageSyncTool`, `PageValidateTool` |
+| What a rule needs from Creatio or a catalog: stored resource keys, the inherited model, the mobile base, components | `pagekeys.go`, `pagesources.go` | the same tools and `PageUpdateCommand` |
+
+- A body is judged before the environment and the schema are looked up. What needs the environment comes after.
+- The component catalog, and with it the version request to the stand, is read only for a mobile body or one that may
+  hold a chart. clio reads it for every body; the answer is the same.
+- The `.clio-pages` baseline guard, pinned checksums, `force`, the "detection did not run" warning and the digest follow
+  8.1.0.142. After a save the Designer Presence event is sent over a WebSocket or SignalR.
+- Failed results of `clio-run` are redacted in the spelling clio redacts (`"` as `\u0022`), so the same words are cut.
+
+## How it was compared
+
+- `internal/creatio/testdata/pagerules/tools.jsonl.gz`: clio's answers of the three tools for 2,471 bodies: those of
+  clio's own unit tests, alone and placed in a whole page, and pages with two or more defects, which show the order of the
+  rules. `TestPageToolsAnswerBodiesLikeClio` replays them. `scripts/record-page-answers.py` records them again from any
+  `clio.dll`; no stand is needed.
+- The rules, the parser and the lint have recorded answers of their own in the same directory and in
+  `internal/jsparser/testdata`.
+- Against a fake Creatio, both servers side by side: 22,968 calls of the three tools over 2,088 bodies, and `get-page`
+  over the same bodies. The calls that differ all have one body, the first known difference below. Another 517 calls over
+  47 pages with unusual numbers, dates and JSONH forms gave equal answers. Stored keys,
+  inherited sources, mobile bases, process signatures and refused requests were compared the same way.
+- clio's own e2e suite without a stand: the same outcome, test by test, as with clio's server.
+- Not checked on a live stand: every e2e test that needs one is skipped without it.
+
+## An unchanged checksum after a save
+
+Two replacing schemas with one name in one design package make the designer save one and read the other, so `newChecksum`
+does not change and a pinned save is refused. clio answers the same: 12 orderings of the two schemas on the fake gave
+equal answers. Two processes that save a page with no replacing schema at the same moment can create such a pair.
+
+## Known differences
+
+- Nesting. clio's parser refuses a body when its stack runs out: at 378 nested arrays, 319 parentheses, 305 functions,
+  256 objects. This server has no such limit and refuses only what the lint finds too deep (about 1,000).
+- `newModifiedOn` and `conflictDetails.modifiedOn`: clio prints the date in its host's culture, this server the value
+  Creatio sent.
+- SignalR presence uses the WebSockets transport only; clio falls back to the other two.
+- `sync-pages` with `null` in `pages`: clio fails with "Object reference not set…"; this server names the item.
+- A run-process button whose process cannot be read, because Creatio refuses the request or answers without a schema: both
+  servers save and warn, the reason in the warning is worded differently ("SelectQuery failed: …").
+- Validator params clio declares missing are listed in its culture's order; here names with letters outside ASCII are
+  sorted by character code.
+- A lone surrogate escape (`"\uDE00"`) in a name or a text: clio's reader throws, this one reads U+FFFD.

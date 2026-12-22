@@ -222,7 +222,7 @@ func TestValidatePageRunsMarkerAndSectionChecks(t *testing.T) {
 	body := func(diff, converters string) string {
 		return strings.Replace(strings.Replace(template, "%s", diff, 1), "%s", converters, 1)
 	}
-	if ok := mustValidatePage(t, PageValidateRequest{Body: body(`[{"a": 1},]`, "{}")}); !ok.Valid || len(ok.Validation.Warnings) != 1 {
+	if ok := mustValidatePage(t, PageValidateRequest{Body: body(`[{"a": 1},]`, "{}")}); !ok.Valid || len(ok.Validation.Warnings) != 0 {
 		t.Fatalf("ok = %#v", ok)
 	}
 	// clio 8.1.0.142 parses JSON sections with JsonCommentHandling.Skip: comments are not errors.
@@ -254,7 +254,6 @@ func TestValidatePageRunsMarkerAndSectionChecks(t *testing.T) {
 		{PageValidateRequest{}, "Either 'body' or 'body-file' must provide page body content."},
 		{PageValidateRequest{BodyFile: "relative.js"}, "body-file must be an absolute local path."},
 		{PageValidateRequest{BodyFile: filepath.Join(t.TempDir(), "missing", "body.js")}, "body-file was not found."},
-		{PageValidateRequest{Body: `{"viewConfigDiff": []}`}, PageValidateMobileUnsupported},
 	} {
 		if result := mustValidatePage(t, c.request); result.Valid || result.Validation.Errors[0] != c.want {
 			t.Errorf("%#v = %#v", c.request, result)
@@ -264,7 +263,7 @@ func TestValidatePageRunsMarkerAndSectionChecks(t *testing.T) {
 
 func mustValidatePage(t *testing.T, request PageValidateRequest) PageValidateResult {
 	t.Helper()
-	result, err := ValidatePage(request)
+	result, err := ValidatePage(context.Background(), request)
 	if err != nil {
 		t.Fatalf("%#v: %v", request, err)
 	}

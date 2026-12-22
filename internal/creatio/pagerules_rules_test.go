@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -299,11 +298,7 @@ func pageRuleCompareMerge(t *testing.T, args pageRuleArgs, recorded json.RawMess
 	if err != nil {
 		t.Fatal(err)
 	}
-	bound := map[string]bool{}
-	for _, key := range args.list("dsBoundKeys") {
-		bound[strings.ToLower(key)] = true
-	}
-	got, registered := pageWriteCleanAndMerge(args.node("localizableStrings"), args.resourcesFrom("resources"), args.list("bodyKeys"), bound)
+	got, registered := pageWriteCleanAndMerge(args.node("localizableStrings"), args.resourcesFrom("resources"), args.list("bodyKeys"), newPageRuleSet(true, args.list("dsBoundKeys")...))
 	if left, right := pageRuleWithoutIDs(got), pageRuleWithoutIDs(want); left != right || !slices.Equal(registered, names) {
 		t.Errorf("args %s\n  go:   %s %q\n  clio: %s %q", pageRuleShorten(args), left, registered, right, names)
 	}

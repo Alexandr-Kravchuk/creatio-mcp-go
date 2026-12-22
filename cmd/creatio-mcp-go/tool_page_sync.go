@@ -7,8 +7,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// sync-pages: clio's PageSyncTool. Pages that fail the offline checks are answered before the environment is
-// resolved; an unusable environment fails only the pages still to be saved.
+// sync-pages: clio's PageSyncTool. Pages that fail the body checks are answered before the environment is
+// needed; an unusable environment fails only the pages still to be saved.
 func init() {
 	registerTool(map[string]any{"name": "sync-pages"}, func(ctx context.Context, envs *environments, args map[string]any) (*mcp.CallToolResult, error) {
 		input := pageToolArgs{tool: "sync-pages", args: args}
@@ -23,10 +23,13 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		results := creatio.PageSyncPrepass(request)
-		if failure != nil {
-			return structuredToolResult(creatio.PageSyncFillPending(results, request, redacted(failure))), nil
+		batch, err := creatio.NewPageSyncBatch(ctx, creatio.PageWriteTarget{Client: client, Failure: failure}, request)
+		if err != nil {
+			return nil, err
 		}
-		return structuredToolResult(client.SyncPages(ctx, request, results)), nil
+		if failure != nil {
+			return structuredToolResult(batch.Fail(redacted(failure))), nil
+		}
+		return structuredToolResult(batch.Save(ctx)), nil
 	}, withAnnotations(toolAnnotations{ReadOnly: false, Destructive: true, Idempotent: false, OpenWorld: false}))
 }

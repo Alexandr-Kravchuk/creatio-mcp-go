@@ -11,10 +11,8 @@ import (
 	"fmt"
 	"regexp"
 	"runtime"
-	"sort"
 	"strings"
 	"unicode"
-	"unicode/utf16"
 )
 
 const (
@@ -64,8 +62,8 @@ func pageWriteUsesFullConfig(body string, current bool) (bool, string) {
 		return true, pageWriteWebIncomingFullConfig
 	}
 	if pageWriteIsMobileBody(body) {
-		parsed, err := pageWriteParseLenient(body)
-		if err != nil || !parsed.isObject() {
+		parsed, err := pageParseObject(body)
+		if err != nil {
 			return false, ""
 		}
 		present := func(key string) bool { value := parsed.get(key); return value != nil && value.kind != jkNull }
@@ -79,18 +77,32 @@ func pageWriteUsesFullConfig(body string, current bool) (bool, string) {
 	return false, ""
 }
 
-// pageWriteParseLenient parses JSON as Newtonsoft's JToken.Parse accepts it: strict JSON first, then the
-// relaxed forms (comments, unquoted names, single quotes, trailing commas) through the JSONH reader.
-func pageWriteParseLenient(text string) (*jnode, error) {
-	node, err := parseJNode([]byte(text))
-	if err == nil {
-		return node, nil
-	}
-	relaxed, relaxedErr := lenientJSON(text)
-	if relaxedErr != nil {
+// pageParseObject is JObject.Parse, with Newtonsoft's error texts.
+func pageParseObject(text string) (*jnode, error) { return pagePlainNode(pageCheckParseObject(text)) }
+
+// pageParseArray is JArray.Parse, with Newtonsoft's error texts.
+func pageParseArray(text string) (*jnode, error) { return pagePlainNode(pageCheckParseArray(text)) }
+
+// pagePlainNode turns the dates Newtonsoft recognised back into the text it writes for them, so that the
+// serializers of this package can write the tree.
+func pagePlainNode(node *jnode, err error) (*jnode, error) {
+	if err != nil {
 		return nil, err
 	}
-	return parseJNode(relaxed)
+	var plain func(node *jnode)
+	plain = func(node *jnode) {
+		if node.kind == pageCheckDate {
+			node.kind = jkString
+		}
+		for _, item := range node.items {
+			plain(item)
+		}
+		for _, value := range node.props {
+			plain(value)
+		}
+	}
+	plain(node)
+	return node, nil
 }
 
 // PageAppendProjection is clio's PageAppendProjection: what an append merge does to viewConfigDiff.
@@ -186,12 +198,9 @@ func pageWriteReadJSONArray(body, marker string) (*jnode, error) {
 	if trimmed == "" || trimmed == "[]" {
 		return newArray(), nil
 	}
-	parsed, err := pageWriteParseLenient(trimmed)
+	parsed, err := pageParseArray(trimmed)
 	if err != nil {
 		return nil, fmt.Errorf("Section '%s' is not valid JSON array: %s", marker, err.Error())
-	}
-	if !parsed.isArray() {
-		return nil, fmt.Errorf("Section '%s' is not valid JSON array: Error reading JArray from JsonReader. Current JsonReader item is not an array.", marker)
 	}
 	return parsed, nil
 }
@@ -330,13 +339,13 @@ func pageWriteMergeWeb(current, incoming string, projection *PageAppendProjectio
 }
 
 func pageWriteMergeMobile(current, incoming string, projection *PageAppendProjection) (string, error) {
-	currentNode, err := pageWriteParseLenient(current)
-	if err != nil || !currentNode.isObject() {
-		return "", fmt.Errorf("Current mobile page body is not valid JSON: %s", pageWriteErrText(err))
+	currentNode, err := pageParseObject(current)
+	if err != nil {
+		return "", fmt.Errorf("Current mobile page body is not valid JSON: %s", err.Error())
 	}
-	incomingNode, err := pageWriteParseLenient(incoming)
-	if err != nil || !incomingNode.isObject() {
-		return "", fmt.Errorf("Incoming mobile page body is not valid JSON: %s", pageWriteErrText(err))
+	incomingNode, err := pageParseObject(incoming)
+	if err != nil {
+		return "", fmt.Errorf("Incoming mobile page body is not valid JSON: %s", err.Error())
 	}
 	projection.ViewConfigDiffApplied = true
 	arrayOf := func(node *jnode, key string) *jnode {
@@ -365,13 +374,6 @@ func pageWriteMergeMobile(current, incoming string, projection *PageAppendProjec
 	currentNode.set("viewModelConfigDiff", mergedViewModel)
 	currentNode.set("modelConfigDiff", mergedModel)
 	return newtonsoftIndented(currentNode), nil
-}
-
-func pageWriteErrText(err error) string {
-	if err == nil {
-		return "Error reading JObject from JsonReader. Current JsonReader item is not an object."
-	}
-	return err.Error()
 }
 
 // pageWriteMergeOperations is MergeViewConfigDiffOperations: an incoming operation replaces the first current
@@ -699,30 +701,6 @@ func (r *pageWriteResources) lookup(key string) (string, bool) {
 	return value, ok
 }
 
-// pageWriteParseResources is SchemaValidationService.TryParseResources: blank is absent; otherwise a JSON
-// object (comments and trailing commas allowed) whose values are all strings.
-func pageWriteParseResources(text string) (*pageWriteResources, bool) {
-	if strings.TrimSpace(text) == "" {
-		return nil, true
-	}
-	node, err := pageWriteParseDocument(text)
-	if err != nil || !node.isObject() {
-		return nil, false
-	}
-	resources := &pageWriteResources{values: map[string]string{}}
-	for _, key := range node.keys {
-		value := node.props[key]
-		if value.kind != jkString {
-			return nil, false
-		}
-		if _, seen := resources.values[key]; !seen {
-			resources.keys = append(resources.keys, key)
-		}
-		resources.values[key] = value.text
-	}
-	return resources, true
-}
-
 func pageWriteLocalizableEntry(key, value string) *jnode {
 	entry := newObject()
 	entry.set("uId", newString(schemaWriteNewGUID()))
@@ -757,7 +735,7 @@ func pageWriteSetCultureValue(entry *jnode, culture, value string) {
 // pageWriteCleanAndMerge is ResourceStringHelper.CleanAndMerge: existing strings are kept (their en-US value
 // updated from resources), body keys that are missing are registered from resources or derived from a Usr
 // key unless a data-source attribute provides them, and the remaining resources are added.
-func pageWriteCleanAndMerge(existing *jnode, resources *pageWriteResources, bodyKeys []string, dsBound map[string]bool) (*jnode, []string) {
+func pageWriteCleanAndMerge(existing *jnode, resources *pageWriteResources, bodyKeys []string, bound *pageRuleSet) (*jnode, []string) {
 	result := newArray()
 	present := map[string]bool{}
 	registered := []string{}
@@ -786,7 +764,7 @@ func pageWriteCleanAndMerge(existing *jnode, resources *pageWriteResources, body
 		}
 		value, ok := resources.lookup(key)
 		if !ok {
-			if dsBound[strings.ToLower(key)] || !strings.HasPrefix(key, "Usr") {
+			if bound.has(key) || !strings.HasPrefix(key, "Usr") {
 				continue
 			}
 			value = pageWriteDeriveCaption(key)
@@ -822,78 +800,12 @@ func pageWriteOrderedBodyKeys(body string) []string {
 	return keys
 }
 
-// pageWriteViewModelPaths is SchemaValidationService.CollectViewModelPaths / CollectMobileViewModelPaths:
-// the lower-cased names of attributes, at any depth, whose modelConfig.path binds them to a data-source column.
-func pageWriteViewModelPaths(body string, mobile bool) map[string]bool {
-	paths := map[string]bool{}
-	var collect func(*jnode)
-	collect = func(element *jnode) {
-		switch {
-		case element.isObject():
-			for _, key := range element.keys {
-				value := element.props[key]
-				if value.isObject() {
-					if path := value.get("modelConfig").get("path"); path != nil && path.kind == jkString && strings.TrimSpace(path.text) != "" {
-						paths[strings.ToLower(key)] = true
-					}
-				}
-				collect(value)
-			}
-		case element.isArray():
-			for _, item := range element.items {
-				collect(item)
-			}
-		}
-	}
-	if !mobile {
-		for _, marker := range []string{"SCHEMA_VIEW_MODEL_CONFIG_DIFF", "SCHEMA_VIEW_MODEL_CONFIG"} {
-			content, ok := readPageSection(body, marker)
-			if !ok {
-				continue
-			}
-			if node, err := pageWriteParseDocument(content); err == nil {
-				collect(node)
-			}
-		}
-		return paths
-	}
-	root, err := parseJNode([]byte(body))
-	if err != nil || !root.isObject() {
-		return paths
-	}
-	for _, key := range []string{"viewModelConfigDiff", "modelConfigDiff"} {
-		diff := root.get(key)
-		if !diff.isArray() {
-			continue
-		}
-		for _, entry := range diff.items {
-			if !entry.isObject() || !pageWriteAttributesContainer(entry) {
-				continue
-			}
-			if values := entry.get("values"); values.isObject() {
-				collect(values)
-			}
-		}
-	}
-	for _, key := range []string{"viewModelConfig", "modelConfig"} {
-		if attributes := root.get(key).get("attributes"); attributes.isObject() {
-			collect(attributes)
-		}
-	}
-	return paths
-}
-
-// pageWriteAttributesContainer is ShouldScanAsAttributesContainer: no path, or exactly ["attributes"].
-func pageWriteAttributesContainer(operation *jnode) bool {
-	path, has := operation.props["path"]
-	if !has {
-		return true
-	}
-	if !path.isArray() || len(path.items) != 1 {
-		return false
-	}
-	first := path.items[0]
-	return first.kind == jkString && strings.EqualFold(first.text, "attributes")
+// pageBoundAttributes are the attributes a web body binds to data-source columns; none when clio's reader would
+// throw over the body.
+func pageBoundAttributes(body string) *pageRuleSet {
+	paths := newPageRulePaths()
+	_ = pageRuleGuard(func() { paths = pageRuleViewModelPaths(body) })
+	return &paths.pageRuleSet
 }
 
 // pageWriteParseDocument is TryParseJsonDocument: JSON with comments and trailing commas allowed.
@@ -941,61 +853,6 @@ func pageWriteStripComments(text string) string {
 	return out.String()
 }
 
-// pageWriteParentDiagnostic is PageParentNameValidation.Diagnostic: the unresolved parent and the closest
-// known element name by edit distance.
-func pageWriteParentDiagnostic(child, parent string, known []string) string {
-	message := fmt.Sprintf("Element '%s' has unresolved parentName '%s'.", child, parent)
-	candidates := []string{}
-	for _, name := range known {
-		if name != "" && name != child {
-			candidates = append(candidates, name)
-			if len(candidates) == 512 {
-				break
-			}
-		}
-	}
-	if len(candidates) == 0 {
-		return message
-	}
-	head := func(text string) []uint16 {
-		units := utf16.Encode([]rune(text))
-		if len(units) > 256 {
-			units = units[:256]
-		}
-		return units
-	}
-	target := head(parent)
-	sort.SliceStable(candidates, func(i, j int) bool {
-		left, right := pageWriteDistance(target, head(candidates[i])), pageWriteDistance(target, head(candidates[j]))
-		if left != right {
-			return left < right
-		}
-		return candidates[i] < candidates[j]
-	})
-	return message + fmt.Sprintf(" Closest known element: '%s'.", candidates[0])
-}
-
-func pageWriteDistance(left, right []uint16) int {
-	row := make([]int, len(right)+1)
-	for index := range row {
-		row[index] = index
-	}
-	for i := 1; i <= len(left); i++ {
-		diagonal := row[0]
-		row[0] = i
-		for j := 1; j <= len(right); j++ {
-			old := row[j]
-			cost := 1
-			if left[i-1] == right[j-1] {
-				cost = 0
-			}
-			row[j] = min(row[j]+1, row[j-1]+1, diagonal+cost)
-			diagonal = old
-		}
-	}
-	return row[len(right)]
-}
-
 // pageWriteTreeNames is PageParentNameValidation.Names: every string "name" in the tree, in document order.
 func pageWriteTreeNames(tree *jnode) []string {
 	seen := map[string]bool{}
@@ -1021,26 +878,6 @@ func pageWriteTreeNames(tree *jnode) []string {
 	}
 	walk(tree)
 	return names
-}
-
-// pageWriteReadDiff is PageParentNameValidation.ReadDiff: the view-config diff read through JSONH.
-func pageWriteReadDiff(body string) (*jnode, error) {
-	content, ok := readPageSection(body, "SCHEMA_VIEW_CONFIG_DIFF", "SCHEMA_DIFF")
-	if !ok {
-		return newArray(), nil
-	}
-	raw, err := lenientJSON(content)
-	if err != nil {
-		return nil, err
-	}
-	node, err := parseJNode(raw)
-	if err != nil {
-		return nil, err
-	}
-	if !node.isArray() {
-		return nil, fmt.Errorf("Error reading JArray from JsonReader. Current JsonReader item is not an array.")
-	}
-	return node, nil
 }
 
 // pageWriteChartPreprocess is clio's ChartConfigKeyOrderPreprocessor: in a crt.ChartWidget config whose last

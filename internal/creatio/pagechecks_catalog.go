@@ -3,11 +3,7 @@ package creatio
 import (
 	"context"
 	"errors"
-	"slices"
-	"strings"
 	"sync"
-
-	"github.com/Alexandr-Kravchuk/creatio-mcp-go/internal/redact"
 )
 
 // pageCheckComponentCatalog loads the registry get-component-info reads. A platform version clio cannot read
@@ -117,52 +113,4 @@ func pageRuleMobilePageChecks(body string, verdict pageRuleResult, resolveBase f
 	verdict.merge(pageRuleMobileDiffApply(body, resolveBase))
 	verdict.merge(pageRuleDataSourceReferences(body, inheritedModel))
 	return verdict
-}
-
-const pageCheckDegradedValidation = "the mobile apply oracle falls back to the insert-path-seeded base and the data-source check reports that it did not run."
-
-// pageCheckPageRead is what get-page answers for the merged config of a page. A failure get-page reports itself
-// is a Reason; an error next to it is one get-page did not get to handle, such as an unknown environment.
-type pageCheckPageRead struct {
-	Found  bool
-	Reason string // why the page has no bundle, "" when get-page did not say
-	Config pageCheckBase
-}
-
-// pageRuleMergedConfig is PageMergedConfigResolver.ResolveMergedConfig: the config a body is checked against.
-// read reads the page; with excludeOwnBody it leaves the page's own body out of the merge, because every mode
-// but append replaces that body. A page that cannot be read gives an empty base and a redacted warning. A
-// cancelled read gives neither: clio lets the cancellation through, so the caller checks its context. warn may
-// be nil.
-func pageRuleMergedConfig(schemaName, mode string, read func(excludeOwnBody bool) (pageCheckPageRead, error), warn func(message string)) pageCheckBase {
-	if read == nil || pageCheckBlank(schemaName) {
-		return pageCheckBase{}
-	}
-	if warn == nil {
-		warn = func(string) {}
-	}
-	page, err := read(!pageCheckIsWord(mode, "append"))
-	head := "Validation base for '" + schemaName + "' "
-	switch {
-	case errors.Is(err, context.Canceled):
-	case err != nil && pageCheckIsAccessDenied(err.Error()):
-		warn(redact.Text(head + "could not be resolved: ACCESS DENIED (" + err.Error() + ") — check the environment credentials/permissions; " + pageCheckDegradedValidation))
-	case err != nil:
-		warn(redact.Text(head + "failed to resolve: " + err.Error() + "; " + pageCheckDegradedValidation))
-	case !page.Found:
-		reason := page.Reason
-		if reason == "" {
-			reason = "no bundle returned"
-		}
-		warn(redact.Text(head + "could not be resolved (" + reason + "); " + pageCheckDegradedValidation))
-	default:
-		return page.Config
-	}
-	return pageCheckBase{}
-}
-
-func pageCheckIsAccessDenied(message string) bool {
-	message = strings.ToLower(message)
-	return slices.ContainsFunc([]string{"401", "403", "unauthorized", "forbidden", "access denied"},
-		func(sign string) bool { return strings.Contains(message, sign) })
 }

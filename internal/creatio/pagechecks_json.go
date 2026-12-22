@@ -721,36 +721,7 @@ func pageCheckNumber(text string) (*jnode, string) {
 	if err != nil && !math.IsInf(value, 0) {
 		return nil, invalid
 	}
-	return &jnode{kind: jkFloat, text: pageCheckDouble(value)}, ""
-}
-
-// pageCheckDouble is a double as Newtonsoft's writer shows it: .NET's text, with ".0" when that reads as an
-// integer.
-func pageCheckDouble(value float64) string {
-	text := pageCheckDoubleText(value)
-	if strings.ContainsAny(text, ".ENy") {
-		return text
-	}
-	return text + ".0"
-}
-
-// pageCheckDoubleText is double.ToString(): the shortest digits that read back, scientific below 1E-05 and
-// where the integer part is longer than those digits and than 15.
-func pageCheckDoubleText(value float64) string {
-	switch {
-	case math.IsNaN(value):
-		return "NaN"
-	case math.IsInf(value, 0):
-		return strings.TrimPrefix(strconv.FormatFloat(value, 'f', -1, 64), "+") + "inity"
-	}
-	text := strconv.FormatFloat(value, 'E', -1, 64)
-	mantissa, power, _ := strings.Cut(text, "E")
-	digits := len(strings.Trim(strings.Replace(mantissa, ".", "", 1), "-"))
-	exponent, _ := strconv.Atoi(power)
-	if value == 0 || exponent >= -4 && exponent+1 <= max(digits, 15) {
-		return strconv.FormatFloat(value, 'f', -1, 64)
-	}
-	return fmt.Sprintf("%sE%+03d", mantissa, exponent)
+	return &jnode{kind: jkFloat, text: dotnetDouble(value)}, ""
 }
 
 // root reads the document as JToken.Load, JObject.Load and JArray.Load do.

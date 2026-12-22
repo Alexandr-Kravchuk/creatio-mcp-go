@@ -1,9 +1,9 @@
 package creatio
 
 // JsonhCs 7.8's JsonhReader.ParseElement(text).Value.GetRawText(), which clio runs on the marker sections of a
-// web body before Newtonsoft reads them. lenientJSON (get-page) covers the forms Creatio itself writes; an
-// agent's body also brings verbatim (@) strings, nested comments, quotes repeated any number of times and a
-// braceless object in the place of a value, and each rejection has its own text.
+// web body before Newtonsoft reads them. Besides the forms Creatio itself writes, an agent's body can bring
+// verbatim (@) strings, nested comments, quotes repeated any number of times and a braceless object in the place of
+// a value, and each rejection has its own text.
 
 import (
 	"bytes"
@@ -549,9 +549,9 @@ func pageCheckJSONHFraction(digits string, base int) float64 {
 // pageCheckJSONHDouble is a number as System.Text.Json writes it: a value JSON has no number for is a string.
 func pageCheckJSONHDouble(value float64) *jnode {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return newString(pageCheckDoubleText(value))
+		return newString(dotnetDoubleText(value))
 	}
-	return &jnode{kind: jkFloat, text: pageCheckDoubleText(value)}
+	return &jnode{kind: jkFloat, text: dotnetDoubleText(value)}
 }
 
 // pageCheckRelaxed writes a node as System.Text.Json does with UnsafeRelaxedJsonEscaping.

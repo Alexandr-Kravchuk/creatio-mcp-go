@@ -2,6 +2,7 @@ package creatio
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,24 +27,12 @@ const (
 	pageValidateNonLocalBodyFile = "body-file must be an absolute local path."
 )
 
-// PageValidateGapWarning names the checks of clio's validate-page this server does not run, so a passing
-// verdict is never read as clio's full verdict.
-const PageValidateGapWarning = "This server checked only JavaScript syntax (structurally: brackets, strings, comments, templates), " +
-	"the section marker pairs, the JSON/object content of each section, the resources argument and the parent-container " +
-	"(known-containers) references. It did NOT run clio's field and column binding, widget caption resource, handler, converter, " +
-	"validator, schema-deps, context-await, localizable-text, AST lint, chart-widget, run-process-button, placement-slot " +
-	"(insert/move propertyName) or data-source binding checks; run clio validate-page before update-page for the full verdict."
-
-// PageValidateMobileUnsupported is the refusal for a mobile (JSON) body, whose validation in clio applies the
-// diff through the client-engine appliers and the component catalogs.
-const PageValidateMobileUnsupported = "Mobile page bodies are not validated by this server: clio validates them by applying the diff " +
-	"through the client-engine appliers and the mobile component catalog, which this server does not have. " +
-	"Validate this body with clio validate-page."
-
 type PageValidateRequest struct {
 	Body      string
 	BodyFile  string
 	Resources string
+	// Version scopes the component catalogs; blank is the latest one.
+	Version string
 	// KnownContainers are the page's inherited element names; nil when the caller gave none, which makes an
 	// unresolved parent a warning instead of an error.
 	KnownContainers []string
@@ -57,11 +46,12 @@ type PageValidateResult struct {
 
 // PageValidationOutcomes is clio's PageSyncValidationResult.
 type PageValidationOutcomes struct {
-	MarkersOK  bool     `json:"markers-ok"`
-	JSSyntaxOK bool     `json:"js-syntax-ok"`
-	ContentOK  bool     `json:"content-ok"`
-	Errors     []string `json:"errors,omitempty"`
-	Warnings   []string `json:"warnings,omitempty"`
+	MarkersOK  bool `json:"markers-ok"`
+	JSSyntaxOK bool `json:"js-syntax-ok"`
+	ContentOK  bool `json:"content-ok"`
+	// Errors is empty but present in the verdict of a valid mobile body, and absent in that of a valid web body.
+	Errors   []string `json:"errors,omitzero"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 var (
@@ -72,54 +62,60 @@ var (
 	pageValidateJSObjectMarkers  = []string{"SCHEMA_CONVERTERS", "SCHEMA_VALIDATORS"}
 )
 
-// ValidatePage validates a Freedom UI page body offline, without calling Creatio, following clio's
-// validate-page: the body or body-file is resolved with clio's rules and texts, then the JavaScript syntax
-// gate, marker integrity, section content and, when those pass, the parent-container check run. The
-// remaining clio checks are named in PageValidateGapWarning, which every web verdict past the syntax gate
-// carries. err is a failure clio raises (a container where its diff reader expects a name).
-func ValidatePage(input PageValidateRequest) (PageValidateResult, error) {
+// ValidatePage is clio's validate-page: a verdict on a Freedom UI page body without calling Creatio. err is an
+// exception clio lets escape the tool.
+func ValidatePage(ctx context.Context, input PageValidateRequest) (result PageValidateResult, err error) {
 	body, refusal := pageValidateResolveBody(input)
 	if refusal != "" {
 		return pageValidateInvalidSource(refusal), nil
 	}
-	if strings.HasPrefix(strings.TrimSpace(body), "{") {
-		return pageValidateInvalidSource(PageValidateMobileUnsupported), nil
-	}
-	if _, err := classicPageParse(body); err != nil {
-		return pageValidateInvalidSource(pageValidateSyntaxMessage(body, err)), nil
-	}
-	markers := pageValidateMarkerIntegrity(body)
-	content := []string{}
-	contentOK := true
-	if len(markers) == 0 {
-		content = pageValidateMarkerContent(body)
-		contentOK = len(content) == 0
-		if contentOK && !pageValidateResourcesValid(input.Resources) {
-			contentOK = false
-			content = append(content, "resources must be a valid JSON object string")
+	var verdict *PageValidationOutcomes
+	err = pageRuleGuard(func() {
+		if pageWriteIsMobileBody(body) {
+			verdict = pageValidateMobile(ctx, body, input)
+		} else {
+			verdict = pageValidateWeb(ctx, body, input)
 		}
+	})
+	if err != nil {
+		return PageValidateResult{}, err
 	}
-	errorsList := append(append([]string{}, markers...), content...)
-	warnings := []string{}
-	if len(markers) == 0 && contentOK {
-		// clio runs it only on a body whose syntax, markers and content passed, and folds its errors into content.
-		parents, err := ValidatePageParents(body, input.KnownContainers)
-		if err != nil {
-			return PageValidateResult{}, err
+	return PageValidateResult{Valid: verdict.valid(), Validation: *verdict}, nil
+}
+
+func pageValidateWeb(ctx context.Context, body string, input PageValidateRequest) *PageValidationOutcomes {
+	var verdict *PageValidationOutcomes
+	if lint, syntax := pageLintBody(body); syntax != "" {
+		// The rules below still run: each of them explains a defect the syntax error may come from.
+		invalid := pageValidateInvalidSource(syntax).Validation
+		verdict = &invalid
+	} else {
+		verdict = pageValidateVerdict(body, input.Resources)
+		if lint.failure != "" {
+			verdict.reject(lint.failure)
 		}
-		if len(parents.Errors) > 0 {
-			contentOK = false
-			errorsList = append(errorsList, parents.Errors...)
-		}
-		warnings = append(warnings, parents.Warnings...)
+		verdict.warn(lint.warnings...)
 	}
-	// The gap warning comes last, so clio's own warnings keep their positions.
-	warnings = append(warnings, PageValidateGapWarning)
-	outcomes := PageValidationOutcomes{MarkersOK: len(markers) == 0, JSSyntaxOK: true, ContentOK: contentOK, Warnings: warnings}
-	if len(errorsList) > 0 {
-		outcomes.Errors = errorsList
+	verdict.reject(pageChartVerdict(ctx, body, input.Version).Errors...)
+	verdict.reject(pageRuleRunProcessButtonStructure(body).Errors...)
+	verdict.reject(pageRulePlacementSlots(body).Errors...)
+	// Without an environment there is no inherited model, so this check only warns.
+	verdict.warn(pageRuleDataSourceReferences(body, nil).Warnings...)
+	if verdict.valid() {
+		parents := pageRuleParentNames(body, input.KnownContainers)
+		verdict.reject(parents.Errors...)
+		verdict.warn(parents.Warnings...)
 	}
-	return PageValidateResult{Valid: outcomes.MarkersOK && outcomes.ContentOK, Validation: outcomes}, nil
+	return verdict
+}
+
+// pageValidateMobile has no schema to read, so the diff is applied over a seeded base.
+func pageValidateMobile(ctx context.Context, body string, input PageValidateRequest) *PageValidationOutcomes {
+	resources, _ := pageRuleParseResources(input.Resources)
+	verdict := pageMobileVerdict(ctx, body, input.Version, resources, nil)
+	verdict.reject(pageRuleRunProcessButtonStructure(body).Errors...)
+	verdict.reject(pageRulePlacementSlots(body).Errors...)
+	return verdict
 }
 
 func pageValidateInvalidSource(message string) PageValidateResult {
