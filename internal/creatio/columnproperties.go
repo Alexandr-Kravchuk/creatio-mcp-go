@@ -102,28 +102,39 @@ func (schema *richRuntimeSchema) primaryDisplayColumn() string {
 	return ""
 }
 
-// readRichRuntimeSchema posts one RuntimeEntitySchemaRequest (by Name or by uId) and returns the schema, or
-// Creatio's own error text, or notReturned when Creatio answered without a schema and without a reason.
+type richRuntimeSchemaResponse struct {
+	Success   bool                    `json:"success"`
+	Schema    *richRuntimeSchema      `json:"schema"`
+	ErrorInfo *runtimeSchemaErrorInfo `json:"errorInfo"`
+}
+
+// result is the schema, or Creatio's own error text, or notReturned when Creatio answered without a schema and
+// without a reason.
+func (r richRuntimeSchemaResponse) result(notReturned string) (*richRuntimeSchema, error) {
+	if !r.Success || r.Schema == nil {
+		if r.ErrorInfo != nil && r.ErrorInfo.Message != "" {
+			return nil, errors.New(r.ErrorInfo.Message)
+		}
+		return nil, errors.New(notReturned)
+	}
+	return r.Schema, nil
+}
+
+// readRichRuntimeSchema posts one RuntimeEntitySchemaRequest (by Name or by uId) and returns the schema.
 func (c *Client) readRichRuntimeSchema(ctx context.Context, request any, notReturned string) (*richRuntimeSchema, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return nil, fmt.Errorf("encode runtime schema request: %w", err)
 	}
-	var response struct {
-		Success   bool                    `json:"success"`
-		Schema    *richRuntimeSchema      `json:"schema"`
-		ErrorInfo *runtimeSchemaErrorInfo `json:"errorInfo"`
-	}
-	if err := c.runtimeSchemaJSON(ctx, body, &response); err != nil {
+	payload, err := c.postDataServiceJSON(ctx, "RuntimeEntitySchemaRequest", body, 45*time.Second, maxResponseBytes)
+	if err != nil {
 		return nil, err
 	}
-	if !response.Success || response.Schema == nil {
-		if response.ErrorInfo != nil && response.ErrorInfo.Message != "" {
-			return nil, errors.New(response.ErrorInfo.Message)
-		}
-		return nil, errors.New(notReturned)
+	var response richRuntimeSchemaResponse
+	if err := json.Unmarshal(payload, &response); err != nil {
+		return nil, fmt.Errorf("RuntimeEntitySchemaRequest returned invalid JSON: %w", err)
 	}
-	return response.Schema, nil
+	return response.result(notReturned)
 }
 
 var usageTypeNames = map[int]string{0: "General", 1: "Advanced", 2: "None"}
@@ -144,8 +155,15 @@ func (c *Client) GetEntitySchemaColumnProperties(ctx context.Context, input Enti
 
 func (c *Client) mergedColumnProperties(ctx context.Context, input EntitySchemaColumnPropertiesRequest) (EntitySchemaColumnProperties, error) {
 	schemaName := strings.TrimSpace(input.SchemaName)
-	schema, err := c.readRichRuntimeSchema(ctx, map[string]string{"Name": schemaName},
-		fmt.Sprintf("Runtime schema '%s' was not returned by Creatio.", schemaName))
+	body, err := json.Marshal(map[string]string{"Name": schemaName})
+	if err != nil {
+		return EntitySchemaColumnProperties{}, fmt.Errorf("encode runtime schema request: %w", err)
+	}
+	var response richRuntimeSchemaResponse
+	if err := c.runtimeSchemaJSON(ctx, body, &response); err != nil {
+		return EntitySchemaColumnProperties{}, err
+	}
+	schema, err := response.result(fmt.Sprintf("Runtime schema '%s' was not returned by Creatio.", schemaName))
 	if err != nil {
 		return EntitySchemaColumnProperties{}, err
 	}

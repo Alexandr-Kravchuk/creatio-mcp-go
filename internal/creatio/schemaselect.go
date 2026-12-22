@@ -86,9 +86,9 @@ func schemaParserError(body, path string, cause error) string {
 	return cause.Error()
 }
 
-// runtimeSchemaJSON posts one RuntimeEntitySchemaRequest and decodes the answer as clio's
-// RuntimeEntitySchemaReader does: whatever the HTTP status, and with the serializer's own text for a body that is
-// not JSON.
+// runtimeSchemaJSON posts one RuntimeEntitySchemaRequest for the merged reads of the two property tools and
+// decodes the answer whatever its HTTP status, with the text those tools give in clio for a body that is not JSON.
+// Other tools word the same fault differently in clio, so they keep readRichRuntimeSchema.
 func (c *Client) runtimeSchemaJSON(ctx context.Context, body []byte, target any) error {
 	response, err := c.serviceRequest(ctx, serviceCall{Route: schemaWriteEntRuntimeRoute, Body: body, Timeout: 45 * time.Second, Limit: maxResponseBytes})
 	if err != nil {
