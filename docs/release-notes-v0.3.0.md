@@ -71,21 +71,16 @@ end the server ([details](implementation.md#a-bug-in-one-tool-ends-one-call)).
 
 ## Verification
 
-- The tests of clio's end-to-end suite that need a Creatio, without those of the business-process tools; one run per
-  server on the same CI agent, each against its own freshly deployed Creatio:
-
-  | | clio 8.1.0.142 | creatio-mcp-go |
-  |---|---|---|
-  | Passed / failed / skipped | 454 / 1 / 31 | 453 / 2 / 31 |
-  | Time of the 453 tests that passed on both | 2994 s | 2232 s |
-
-  One test fails on both: that Creatio cannot import a schema. The other counts the bytes its stub could push into the
-  socket, which depends on the machine; it has failed with clio too. Agents differ in speed and this is one run each, so
-  take 25 % as an estimate. The crash guard was added after this run and is covered by its own tests.
-- The tests of that suite that need no Creatio were run in full only before the page validation and the entity-schema
-  changes were merged: 663 of 732 passed here, 729 with clio. Of the 69 that failed, 38 were about page checks and 22
-  about tools this server does not have ([details](status/t28-e2e-contract-differences.md#the-no-environment-tier-of-clios-suite)).
-  The page tests were run again after the page work, with the same outcome as with clio.
+- The tests of clio's end-to-end suite that need a Creatio, without those of the business-process tools. The published
+  v0.3.0 Windows archive gives the same result as clio in every one of the 486 tests: 454 passed, 1 failed, 31 skipped.
+  The one failure is the same on both: that Creatio cannot import a schema.
+- Speed was measured on the code just before the crash guard was added: one run per server on the same CI agent, each
+  against its own freshly deployed Creatio. The 453 tests that passed on both took 2994 s with clio 8.1.0.142 and 2232 s
+  here. Agents differ in speed and this is one run each, so take 25 % as an estimate.
+- The tests of that suite that need no Creatio, run with the published v0.3.0 macOS binary: 702 of 732 passed, 729 with
+  clio. Of the 30 that failed, 3 fail with clio too, 22 are about tools this server does not have, 4 look for clio's
+  worker processes or their separate sessions, and 1 needs its stub to send all 84 MB of an answer that this server stops
+  reading at the byte limit ([details](status/t28-e2e-contract-differences.md#the-no-environment-tier-of-clios-suite)).
 - The suite's business-process tests were not run for this release.
 - Contracts against clio 8.1.0.142: 1127 match, 30 are the tools not served, 0 unexplained.
 - CI: formatting, vet and all tests on Linux (with the race detector) and on Windows.
@@ -101,6 +96,8 @@ list more as not checked live.
   `StopAllCreatio`, `restore-db-by-environment`, `restore-db-by-credentials`, `restore-db-to-local-server`,
   `list-db-templates`, `prune-db-templates`, `clear-redis-db-by-environment`, `clear-redis-db-by-credentials`,
   `list-creatio-builds`, `assert-infrastructure`, `show-passing-infrastructure`. Use clio for them.
+- **4 tools that clio keeps off by default are not served either**, so they are not among the 15: `deploy-identity`,
+  `uninstall-identity`, `create-oauth-technical-user` and `watch-compilation`.
 - **Newer clio versions are not covered.** clio has published versions after 8.1.0.142 with changed tools; this release
   answers as 8.1.0.142 does.
 - `reg-web-app` cannot register sites from IIS on Windows (`add-from-iis`).
